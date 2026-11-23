@@ -74,8 +74,13 @@ func cliproxyPluginCall(method *C.char, request *C.uint8_t, size C.size_t, respo
 			Capabilities  map[string]bool    `json:"capabilities"`
 		}{
 			SchemaVersion: pluginabi.SchemaVersion,
-			Metadata:      pluginapi.Metadata{Name: pluginID, Version: "0.1.0"},
-			Capabilities:  map[string]bool{"model_router": true},
+			Metadata: pluginapi.Metadata{
+				Name:             pluginID,
+				Version:          "0.1.1",
+				Author:           "BeiAPI",
+				GitHubRepository: "https://github.com/Yorick-Ryu/CLIProxyAPI",
+			},
+			Capabilities: map[string]bool{"model_router": true},
 		}
 	case pluginabi.MethodModelRoute:
 		var req pluginapi.ModelRouteRequest
