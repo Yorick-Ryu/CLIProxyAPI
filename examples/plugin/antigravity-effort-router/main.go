@@ -76,7 +76,7 @@ func cliproxyPluginCall(method *C.char, request *C.uint8_t, size C.size_t, respo
 			SchemaVersion: pluginabi.SchemaVersion,
 			Metadata: pluginapi.Metadata{
 				Name:             pluginID,
-				Version:          "0.1.2",
+				Version:          "0.1.3",
 				Author:           "BeiAPI",
 				GitHubRepository: "https://github.com/Yorick-Ryu/CLIProxyAPI",
 			},

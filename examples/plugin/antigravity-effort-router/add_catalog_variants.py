@@ -11,6 +11,7 @@ for family, template_effort in (
     ("gemini-4-hydrogen", "xhigh"),
     ("gemini-4-carbon", "high"),
     ("gemini-4-argon", "high"),
+    ("gemini-3.8-flash", "high"),
 ):
     template = by_id[family + "-" + template_effort]
     for effort in ("low", "medium", "high"):

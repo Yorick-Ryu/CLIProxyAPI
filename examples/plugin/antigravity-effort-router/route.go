@@ -14,7 +14,7 @@ func routeModel(req pluginapi.ModelRouteRequest) pluginapi.ModelRouteResponse {
 	switch req.RequestedModel {
 	case "gemini-4-neon", "gemini-4-hydrogen":
 		allowsXHigh = true
-	case "gemini-4-carbon", "gemini-4-argon":
+	case "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash":
 	default:
 		return pluginapi.ModelRouteResponse{}
 	}
