@@ -6,8 +6,13 @@ import sys
 catalog = json.load(sys.stdin)
 antigravity = catalog["antigravity"]
 by_id = {model["id"]: model for model in antigravity}
-for family in ("gemini-4-neon", "gemini-4-hydrogen"):
-    template = by_id[family + "-xhigh"]
+for family, template_effort in (
+    ("gemini-4-neon", "xhigh"),
+    ("gemini-4-hydrogen", "xhigh"),
+    ("gemini-4-carbon", "high"),
+    ("gemini-4-argon", "high"),
+):
+    template = by_id[family + "-" + template_effort]
     for effort in ("low", "medium", "high"):
         model_id = family + "-" + effort
         if model_id in by_id:

@@ -7,8 +7,12 @@ import (
 )
 
 func TestRouteModel(t *testing.T) {
-	for _, model := range []string{"gemini-4-neon", "gemini-4-hydrogen"} {
-		for _, effort := range []string{"low", "medium", "high", "xhigh"} {
+	for _, model := range []string{"gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon"} {
+		efforts := []string{"low", "medium", "high"}
+		if model == "gemini-4-neon" || model == "gemini-4-hydrogen" {
+			efforts = append(efforts, "xhigh")
+		}
+		for _, effort := range efforts {
 			got := routeModel(pluginapi.ModelRouteRequest{
 				RequestedModel: model,
 				SourceFormat:   "openai-response",
@@ -24,7 +28,9 @@ func TestRouteModel(t *testing.T) {
 func TestRouteModelLeavesOtherRequestsAlone(t *testing.T) {
 	for _, tc := range []struct{ model, format, body string }{
 		{"gemini-4-neon-xhigh", "openai-response", `{"reasoning":{"effort":"low"}}`},
-		{"gemini-4-carbon", "openai-response", `{"reasoning":{"effort":"high"}}`},
+		{"gemini-4-carbon", "openai-response", `{"reasoning":{"effort":"xhigh"}}`},
+		{"gemini-4-argon", "openai-response", `{"reasoning":{"effort":"xhigh"}}`},
+		{"gemini-3.8-flash", "openai-response", `{"reasoning":{"effort":"high"}}`},
 		{"gemini-4-neon", "openai", `{"reasoning":{"effort":"low"}}`},
 		{"gemini-4-neon", "openai-response", `{"reasoning":{"summary":"auto"}}`},
 		{"gemini-4-neon", "openai-response", `{"reasoning":{"effort":"max"}}`},

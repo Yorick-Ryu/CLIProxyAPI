@@ -10,8 +10,11 @@ func routeModel(req pluginapi.ModelRouteRequest) pluginapi.ModelRouteResponse {
 	if req.SourceFormat != "openai-response" {
 		return pluginapi.ModelRouteResponse{}
 	}
+	allowsXHigh := false
 	switch req.RequestedModel {
 	case "gemini-4-neon", "gemini-4-hydrogen":
+		allowsXHigh = true
+	case "gemini-4-carbon", "gemini-4-argon":
 	default:
 		return pluginapi.ModelRouteResponse{}
 	}
@@ -24,16 +27,21 @@ func routeModel(req pluginapi.ModelRouteRequest) pluginapi.ModelRouteResponse {
 	if err := json.Unmarshal(req.Body, &payload); err != nil {
 		return pluginapi.ModelRouteResponse{}
 	}
-	switch payload.Reasoning.Effort {
-	case "low", "medium", "high", "xhigh":
-		return pluginapi.ModelRouteResponse{
-			Handled:     true,
-			TargetKind:  pluginapi.ModelRouteTargetProvider,
-			Target:      "antigravity",
-			TargetModel: req.RequestedModel + "-" + payload.Reasoning.Effort,
-			Reason:      "antigravity_reasoning_effort",
+	effort := payload.Reasoning.Effort
+	switch effort {
+	case "low", "medium", "high":
+	case "xhigh":
+		if !allowsXHigh {
+			return pluginapi.ModelRouteResponse{}
 		}
 	default:
 		return pluginapi.ModelRouteResponse{}
+	}
+	return pluginapi.ModelRouteResponse{
+		Handled:     true,
+		TargetKind:  pluginapi.ModelRouteTargetProvider,
+		Target:      "antigravity",
+		TargetModel: req.RequestedModel + "-" + effort,
+		Reason:      "antigravity_reasoning_effort",
 	}
 }
