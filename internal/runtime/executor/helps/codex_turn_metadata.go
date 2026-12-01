@@ -12,10 +12,11 @@ import (
 	"golang.org/x/net/http/httpguts"
 )
 
-// Field layouts follow openai/codex 3fd08b540570a5dd9c61d98560a0231f7b43891f:
+// Field layouts follow openai/codex 9a8b299471:
 // core/src/responses_metadata.rs and utils/string/src/json.rs. Struct fields
 // retain declaration order; BTreeMap keys and unknown extensions sort by name.
 var codexTurnMetadataOrder = []string{
+	"guardian_recorded_items",
 	"installation_id", "session_id", "thread_id", "agent_name", "turn_id",
 	"window_id", "window_number", "context_window_id", "request_kind",
 	"history_initialization", "forked_from_thread_id", "forked_from_ordinal_exclusive",
