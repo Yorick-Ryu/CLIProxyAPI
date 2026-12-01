@@ -968,18 +968,6 @@ func antigravityCapabilityRouteFingerprintWithAICode(auth *coreauth.Auth, proxyU
 	return sdkauth.AntigravityCapabilityRouteFingerprint(fmt.Sprintf("%s|aicode=%s|%s|%t|%s", proxyURL, aicodeMode, aicodeBaseURL, explicit, quotaProject), userAgent)
 }
 
-func antigravityModelUserAgentForAuth(auth *coreauth.Auth) string {
-	if auth != nil {
-		if userAgent := strings.TrimSpace(auth.Attributes["user_agent"]); userAgent != "" {
-			return misc.AntigravityRequestUserAgent(userAgent)
-		}
-		if userAgent, _ := auth.Metadata["user_agent"].(string); strings.TrimSpace(userAgent) != "" {
-			return misc.AntigravityRequestUserAgent(userAgent)
-		}
-	}
-	return antigravityModelUserAgent()
-}
-
 func (s *Service) cachedAntigravityHints(auth *coreauth.Auth) antigravityModelCapabilityHints {
 	if auth == nil || isAntigravityAuthDisabled(auth) {
 		return antigravityModelCapabilityHints{}

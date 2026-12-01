@@ -9,6 +9,7 @@ import (
 
 	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/json"
+
 	"google.golang.org/protobuf/encoding/protowire"
 )
 

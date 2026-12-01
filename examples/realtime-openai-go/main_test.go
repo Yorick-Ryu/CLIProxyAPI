@@ -12,6 +12,7 @@ import (
 
 	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/json"
+
 	"github.com/gorilla/websocket"
 )
 

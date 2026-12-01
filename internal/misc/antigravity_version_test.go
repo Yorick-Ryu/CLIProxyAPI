@@ -48,6 +48,7 @@ func TestAntigravityFallbackVersionMeetsBackendFloor(t *testing.T) {
 }
 
 func TestStartAntigravityVersionUpdaterInitializesBeforeReturn(t *testing.T) {
+	const manifestVersion = "99.0.0"
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var releaseOnce sync.Once
@@ -56,7 +57,7 @@ func TestStartAntigravityVersionUpdaterInitializesBeforeReturn(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(started)
 		<-release
-		_, _ = w.Write([]byte("version: 2.24.0\n"))
+		_, _ = w.Write([]byte("version: " + manifestVersion + "\n"))
 	}))
 	defer server.Close()
 	restoreURL := overrideAntigravityVersionURLsForTest(t, server.URL)
@@ -78,8 +79,8 @@ func TestStartAntigravityVersionUpdaterInitializesBeforeReturn(t *testing.T) {
 	}
 	unblock()
 	<-done
-	if got := AntigravityLatestVersion(); got != "2.24.0" {
-		t.Fatalf("startup version = %q, want 2.24.0 before account discovery", got)
+	if got := AntigravityLatestVersion(); got != manifestVersion {
+		t.Fatalf("startup version = %q, want %s before account discovery", got, manifestVersion)
 	}
 }
 

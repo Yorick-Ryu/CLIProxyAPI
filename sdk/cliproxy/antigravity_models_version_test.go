@@ -315,18 +315,18 @@ func TestAntigravityCapabilityProbeRefreshesOnClientVersionChange(t *testing.T) 
 
 func TestAntigravityCapabilityKeyIncludesDefaultUserAgent(t *testing.T) {
 	auth := antigravityTestAuth("default-version-key", "https://example.com")
-	key := antigravityCapabilityKeyForRoute(auth, "https://example.com", "", antigravityModelUserAgentForAuth(auth))
+	key := antigravityCapabilityKeyForRoute(auth, "https://example.com", "", resolveAntigravityModelUserAgent(auth))
 	if !strings.Contains(key, misc.AntigravityUserAgent()) {
 		t.Fatal("default runtime client version is absent from the catalog cache key")
 	}
 	const metadataUA = "antigravity/hub/2.23.0 darwin/arm64"
 	const attributeUA = "antigravity/hub/2.24.0 darwin/arm64"
 	auth.Metadata["user_agent"] = metadataUA
-	if got := antigravityModelUserAgentForAuth(auth); got != metadataUA {
+	if got := resolveAntigravityModelUserAgent(auth); got != metadataUA {
 		t.Fatalf("metadata User-Agent = %q, want %q", got, metadataUA)
 	}
 	auth.Attributes["user_agent"] = attributeUA + " google-api-nodejs-client/10.3.0"
-	if got := antigravityModelUserAgentForAuth(auth); got != attributeUA {
+	if got := resolveAntigravityModelUserAgent(auth); got != attributeUA {
 		t.Fatalf("attribute User-Agent = %q, want normalized runtime value %q", got, attributeUA)
 	}
 }

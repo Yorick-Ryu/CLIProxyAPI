@@ -3,6 +3,7 @@ package signaturetest
 
 import (
 	"github.com/MoeForge/moego/base64"
+
 	"google.golang.org/protobuf/encoding/protowire"
 )
 

@@ -2,9 +2,8 @@ package signature
 
 import (
 	"fmt"
-	"strings"
-
 	"github.com/MoeForge/moego/base64"
+	"strings"
 )
 
 // Kimi thinking signatures carry no self-describing envelope. Every byte is
