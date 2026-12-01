@@ -134,3 +134,12 @@ func TestCodexTurnMetadataHeaderOmitsOnlyToolInventory(t *testing.T) {
 		t.Fatal("header projection removed inventory from the body")
 	}
 }
+
+func TestCodexTurnMetadataGuardianRecordedItemsFirst(t *testing.T) {
+	raw := `{"installation_id":"inst-1","session_id":"sess-1","guardian_recorded_items":true,"z_extra":"ok"}`
+	got := CanonicalCodexTurnMetadata(raw)
+	want := `{"guardian_recorded_items":true,"installation_id":"inst-1","session_id":"sess-1","z_extra":"ok"}`
+	if got != want {
+		t.Fatalf("CanonicalCodexTurnMetadata() = %s, want %s", got, want)
+	}
+}

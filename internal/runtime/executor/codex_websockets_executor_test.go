@@ -3687,3 +3687,45 @@ func TestCodexWebsocketReconnectUpgradeRejectionRecordedWhenRequestLogDisabled(t
 		})
 	}
 }
+
+func TestCodexStreamExclusionHeadersPassthrough(t *testing.T) {
+	clientHeaders := http.Header{}
+	clientHeaders.Set("X-Codex-Exclude", "tools,usage.attribution")
+	clientHeaders.Set("X-Codex-Exclude-Stream-Fields", "delta.sequence_number,reasoning.added.encrypted_content")
+	clientHeaders.Set("X-Codex-Ws-Stream-Request-Start-Ms", "1764590000000")
+
+	auth := &cliproxyauth.Auth{ID: "codex-exclude-test", Provider: "codex", Metadata: map[string]any{"account_id": "acct-1"}}
+	httpReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://chatgpt.com/backend-api/codex/responses", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	applyCodexHeaders(httpReq, auth, "tok", true, nil, clientHeaders)
+	if got := httpReq.Header.Get("X-Codex-Exclude"); got != "tools,usage.attribution" {
+		t.Fatalf("HTTP X-Codex-Exclude = %q, want tools,usage.attribution", got)
+	}
+	if got := httpReq.Header.Get("X-Codex-Exclude-Stream-Fields"); got != "delta.sequence_number,reasoning.added.encrypted_content" {
+		t.Fatalf("HTTP X-Codex-Exclude-Stream-Fields = %q", got)
+	}
+
+	wsHeaders := applyCodexWebsocketHeaders(context.Background(), http.Header{}, auth, "tok", nil, true, clientHeaders)
+	if got := wsHeaders.Get("X-Codex-Exclude"); got != "tools,usage.attribution" {
+		t.Fatalf("WS X-Codex-Exclude = %q, want tools,usage.attribution", got)
+	}
+	if got := wsHeaders.Get("X-Codex-Exclude-Stream-Fields"); got != "delta.sequence_number,reasoning.added.encrypted_content" {
+		t.Fatalf("WS X-Codex-Exclude-Stream-Fields = %q", got)
+	}
+	if got := wsHeaders.Get("X-Codex-Ws-Stream-Request-Start-Ms"); got != "1764590000000" {
+		t.Fatalf("WS X-Codex-Ws-Stream-Request-Start-Ms = %q", got)
+	}
+
+	// Absent from downstream: must not be synthesized.
+	emptyReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://chatgpt.com/backend-api/codex/responses", nil)
+	applyCodexHeaders(emptyReq, auth, "tok", true, nil, http.Header{})
+	if emptyReq.Header.Get("X-Codex-Exclude") != "" || emptyReq.Header.Get("X-Codex-Exclude-Stream-Fields") != "" {
+		t.Fatalf("HTTP exclusion headers should not be synthesized when absent")
+	}
+	emptyWS := applyCodexWebsocketHeaders(context.Background(), http.Header{}, auth, "tok", nil, true, http.Header{})
+	if emptyWS.Get("X-Codex-Exclude") != "" || emptyWS.Get("X-Codex-Exclude-Stream-Fields") != "" || emptyWS.Get("X-Codex-Ws-Stream-Request-Start-Ms") != "" {
+		t.Fatalf("WS exclusion/timing headers should not be synthesized when absent")
+	}
+}
