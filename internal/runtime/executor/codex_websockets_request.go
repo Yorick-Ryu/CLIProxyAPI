@@ -141,7 +141,6 @@ func applyCodexWebsocketHeaders(ctx context.Context, headers http.Header, auth *
 	misc.EnsureHeader(headers, ginHeaders, "X-Codex-Guardian", "")
 	misc.EnsureHeader(headers, ginHeaders, "X-Codex-Window-Id", "")
 	misc.EnsureHeader(headers, ginHeaders, "x-responsesapi-include-timing-metrics", "")
-	misc.EnsureHeader(headers, ginHeaders, "x-codex-ws-stream-request-start-ms", "")
 	misc.EnsureHeader(headers, ginHeaders, "Version", "")
 	if nativeRequest {
 		misc.EnsureHeader(headers, ginHeaders, codexResponsesLiteHeader, "")

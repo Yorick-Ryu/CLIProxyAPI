@@ -3714,8 +3714,8 @@ func TestCodexStreamExclusionHeadersPassthrough(t *testing.T) {
 	if got := wsHeaders.Get("X-Codex-Exclude-Stream-Fields"); got != "delta.sequence_number,reasoning.added.encrypted_content" {
 		t.Fatalf("WS X-Codex-Exclude-Stream-Fields = %q", got)
 	}
-	if got := wsHeaders.Get("X-Codex-Ws-Stream-Request-Start-Ms"); got != "1764590000000" {
-		t.Fatalf("WS X-Codex-Ws-Stream-Request-Start-Ms = %q", got)
+	if got := wsHeaders.Get("X-Codex-Ws-Stream-Request-Start-Ms"); got != "" {
+		t.Fatalf("WS handshake should omit the per-request timing field, got %q", got)
 	}
 
 	// Absent from downstream: must not be synthesized.
@@ -3725,7 +3725,7 @@ func TestCodexStreamExclusionHeadersPassthrough(t *testing.T) {
 		t.Fatalf("HTTP exclusion headers should not be synthesized when absent")
 	}
 	emptyWS := applyCodexWebsocketHeaders(context.Background(), http.Header{}, auth, "tok", nil, true, http.Header{})
-	if emptyWS.Get("X-Codex-Exclude") != "" || emptyWS.Get("X-Codex-Exclude-Stream-Fields") != "" || emptyWS.Get("X-Codex-Ws-Stream-Request-Start-Ms") != "" {
-		t.Fatalf("WS exclusion/timing headers should not be synthesized when absent")
+	if emptyWS.Get("X-Codex-Exclude") != "" || emptyWS.Get("X-Codex-Exclude-Stream-Fields") != "" {
+		t.Fatalf("WS exclusion headers should not be synthesized when absent")
 	}
 }

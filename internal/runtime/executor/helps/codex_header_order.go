@@ -50,7 +50,7 @@ func codexWebsocketHeaderOrder(_, _ string, names []string) []string {
 		"x-codex-exclude-stream-fields", "x-client-request-id", "session-id", "thread-id", "x-codex-window-id",
 		"x-codex-turn-metadata", "x-codex-parent-thread-id", "x-openai-subagent",
 		"x-openai-memgen-request", "x-codex-routing-hint", "x-oai-attestation",
-		"openai-beta", "x-responsesapi-include-timing-metrics", "x-codex-ws-stream-request-start-ms",
+		"openai-beta", "x-responsesapi-include-timing-metrics",
 	}, []string{"sec-websocket-extensions"})
 }
 
