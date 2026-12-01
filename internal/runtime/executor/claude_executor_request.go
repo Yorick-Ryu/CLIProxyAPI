@@ -1,10 +1,7 @@
 package executor
 
 import (
-	"bufio"
 	"bytes"
-	"compress/flate"
-	"compress/zlib"
 	"context"
 	"fmt"
 	"io"
@@ -15,7 +12,6 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
-	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	claudeauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/buildinfo"
@@ -27,6 +23,8 @@ import (
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 	log "github.com/sirupsen/logrus"
+
+	"github.com/gin-gonic/gin"
 )
 
 const (
@@ -642,7 +640,17 @@ func claudeBodyUsesAdvancedToolUse(body []byte) bool {
 // claudeBodyHasAdvisorTool reports whether the request body declares an
 // advisor server tool.
 func claudeBodyHasAdvisorTool(body []byte) bool {
-	tools := ojson.GetBytesNoCopy(body, "tools")
+	return claudeBodyHasAdvisorToolResult(ojson.GetBytesNoCopy(body, "tools"))
+}
+
+func claudeBodyHasAdvisorToolDoc(doc *ojson.Doc) bool {
+	if doc == nil {
+		return false
+	}
+	return claudeBodyHasAdvisorToolResult(doc.Get("tools"))
+}
+
+func claudeBodyHasAdvisorToolResult(tools ojson.Result) bool {
 	if !tools.IsArray() {
 		return false
 	}
@@ -1110,62 +1118,12 @@ func normalizeClaudeSamplingForUpstreamDoc(doc *ojson.Doc, nativeOwned bool) boo
 	return changed
 }
 
-type compositeReadCloser struct {
-	io.Reader
-	closers []func() error
-}
-
-func (c *compositeReadCloser) Close() error {
-	var firstErr error
-	for i := range c.closers {
-		if c.closers[i] == nil {
-			continue
-		}
-		if err := c.closers[i](); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
-}
-
-// peekableBody wraps a bufio.Reader around the original ReadCloser so that
-// magic bytes can be inspected without consuming them from the stream.
-type peekableBody struct {
-	*bufio.Reader
-	closer io.Closer
-}
-
-func (p *peekableBody) Close() error {
-	return p.closer.Close()
-}
-
 func claudeResponseContentEncoding(header http.Header) string {
 	return strings.Join(header.Values("Content-Encoding"), ",")
 }
 
 func decodeResponseBody(body io.ReadCloser, contentEncoding string) (io.ReadCloser, error) {
 	return helps.DecodeResponseBody(body, http.Header{"Content-Encoding": {contentEncoding}})
-}
-
-func newClaudeDeflateReader(reader io.Reader) (io.ReadCloser, error) {
-	buffered := bufio.NewReader(reader)
-	header, errPeek := buffered.Peek(2)
-	if errPeek == nil && isZlibHeader(header) {
-		zlibReader, errZlib := zlib.NewReader(buffered)
-		if errZlib != nil {
-			return nil, fmt.Errorf("failed to create zlib deflate reader: %w", errZlib)
-		}
-		return zlibReader, nil
-	}
-	return flate.NewReader(buffered), nil
-}
-
-func isZlibHeader(header []byte) bool {
-	if len(header) < 2 {
-		return false
-	}
-	cmf, flg := header[0], header[1]
-	return cmf&0x0f == 8 && cmf>>4 <= 7 && (uint16(cmf)<<8|uint16(flg))%31 == 0
 }
 
 // claudeCredentialUsesOAuth classifies the selected upstream credential. It is the

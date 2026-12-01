@@ -1058,40 +1058,6 @@ func applyCodexSIWCRequestBodyRulesDoc(doc *ojson.Doc, hasExplicitInstructions b
 	return changed
 }
 
-func applyCodexSIWCWebsocketBodyRulesDoc(doc *ojson.Doc, hasExplicitInstructions bool, opts ...cliproxyexecutor.Options) bool {
-	if doc == nil {
-		return false
-	}
-	changed := helps.SetBoolIfDifferentDoc(doc, "store", false)
-	if doc.Delete("stream") == nil {
-		changed = true
-	}
-	if doc.Delete("background") == nil {
-		changed = true
-	}
-	if stripCodexSIWCUnsupportedFieldsDoc(doc, hasExplicitInstructions, opts...) {
-		changed = true
-	}
-	return changed
-}
-
-func applyCodexSIWCCompactBodyRulesDoc(doc *ojson.Doc, hasExplicitInstructions bool, opts ...cliproxyexecutor.Options) bool {
-	if doc == nil {
-		return false
-	}
-	changed := false
-	if doc.Delete("stream") == nil {
-		changed = true
-	}
-	if doc.Delete("store") == nil {
-		changed = true
-	}
-	if stripCodexSIWCUnsupportedFieldsDoc(doc, hasExplicitInstructions, opts...) {
-		changed = true
-	}
-	return changed
-}
-
 func stripCodexSIWCUnsupportedFieldsDoc(doc *ojson.Doc, hasExplicitInstructions bool, opts ...cliproxyexecutor.Options) bool {
 	if doc == nil {
 		return false

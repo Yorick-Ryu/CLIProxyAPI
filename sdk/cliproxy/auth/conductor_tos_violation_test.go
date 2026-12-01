@@ -4,7 +4,61 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 )
+
+func TestApplyAuthFailureState_TOSViolationIsAlwaysTerminal(t *testing.T) {
+	now := time.Now()
+	tests := []struct {
+		name           string
+		httpStatus     int
+		disableCooling bool
+		wantTerminal   bool
+	}{
+		{name: "forbidden default cooling", httpStatus: http.StatusForbidden, disableCooling: false, wantTerminal: true},
+		{name: "forbidden disabled cooling", httpStatus: http.StatusForbidden, disableCooling: true, wantTerminal: true},
+		{name: "internal server error", httpStatus: http.StatusInternalServerError, wantTerminal: false},
+		{name: "service unavailable", httpStatus: http.StatusServiceUnavailable, wantTerminal: false},
+		{name: "request error status", httpStatus: http.StatusBadRequest, wantTerminal: false},
+		{name: "missing http status", httpStatus: 0, wantTerminal: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			auth := &Auth{Status: StatusActive}
+			applyAuthFailureState(auth, &Error{
+				HTTPStatus: tt.httpStatus,
+				Code:       "tos_violation",
+				Message:    "TOS_VIOLATION",
+			}, nil, now, tt.disableCooling, 0)
+
+			if tt.wantTerminal {
+				if !auth.Disabled || auth.Status != StatusDisabled {
+					t.Fatalf("disabled=%v status=%q, want true / %q", auth.Disabled, auth.Status, StatusDisabled)
+				}
+				if !auth.Unavailable {
+					t.Fatal("auth.Unavailable = false, want true")
+				}
+				if !auth.NextRetryAfter.IsZero() {
+					t.Fatalf("auth.NextRetryAfter = %v, want zero", auth.NextRetryAfter)
+				}
+				if gotReason := authMetadataString(auth, antigravityTOSDisabledReasonKey); gotReason != antigravityTOSDisabledReason {
+					t.Fatalf("Metadata[disabled_reason] = %q, want %q", gotReason, antigravityTOSDisabledReason)
+				}
+				return
+			}
+			if auth.Disabled || auth.Status == StatusDisabled {
+				t.Fatalf("non-403 status %d unexpectedly disabled credential: disabled=%v status=%q", tt.httpStatus, auth.Disabled, auth.Status)
+			}
+			if auth.StatusMessage == "tos_violation" {
+				t.Fatalf("non-403 status %d unexpectedly set StatusMessage=tos_violation", tt.httpStatus)
+			}
+			if gotReason := authMetadataString(auth, antigravityTOSDisabledReasonKey); gotReason != "" {
+				t.Fatalf("non-403 status %d unexpectedly persisted disabled_reason=%q", tt.httpStatus, gotReason)
+			}
+		})
+	}
+}
 
 // TestMarkResult_TOSViolation_DisablesCredential verifies that a 403
 // PERMISSION_DENIED carrying the tos_violation error code (produced by the

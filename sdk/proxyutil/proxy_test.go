@@ -11,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"errors"
 	"fmt"
+	"github.com/MoeForge/moego/base64"
 	"io"
 	"math/big"
 	"net"
@@ -21,8 +22,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/MoeForge/moego/base64"
 )
 
 func isPeerClosedReadError(err error) bool {
@@ -421,6 +420,36 @@ func TestRedactProxyURL(t *testing.T) {
 			name:  "without credentials",
 			input: "socks5://proxy.example.com:1080",
 			want:  "socks5://proxy.example.com:1080",
+		},
+		{
+			name:  "empty",
+			input: "   ",
+			want:  "",
+		},
+		{
+			name:  "direct mode",
+			input: "direct",
+			want:  "direct",
+		},
+		{
+			name:  "none mode",
+			input: "none",
+			want:  "none",
+		},
+		{
+			name:  "direct mode trimmed case preserved",
+			input: " DIRECT ",
+			want:  "DIRECT",
+		},
+		{
+			name:  "none mode trimmed case preserved",
+			input: " None ",
+			want:  "None",
+		},
+		{
+			name:  "direct prefix with suffix remains invalid",
+			input: "direct/secret",
+			want:  "<invalid proxy URL>",
 		},
 		{
 			name:  "invalid",

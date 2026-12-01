@@ -3,8 +3,9 @@ package test
 import (
 	"testing"
 
-	"github.com/MoeForge/moego/ojson"
 	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator"
+
+	"github.com/MoeForge/moego/ojson"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 

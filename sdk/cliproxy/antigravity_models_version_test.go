@@ -78,7 +78,7 @@ func TestAntigravityCapabilitiesRefreshOnClientVersionChange(t *testing.T) {
 	}
 }
 
-func TestAntigravityVersionChangeKeepsPersistedHintsAsStaleFallback(t *testing.T) {
+func TestAntigravityVersionChangeRejectsUnverifiedPersistedHints(t *testing.T) {
 	resetAntigravityCapabilityCache()
 	t.Cleanup(resetAntigravityCapabilityCache)
 	currentUA := overrideAntigravityModelUserAgent(t)
@@ -86,7 +86,10 @@ func TestAntigravityVersionChangeKeepsPersistedHintsAsStaleFallback(t *testing.T
 	auth := antigravityTestAuth("version-persisted", "https://version.invalid")
 	auth.Metadata[antigravityPersistedHintsMetaKey] = buildPersistedAntigravityCapabilityHintsValue(
 		"project-version-persisted", "https://version.invalid",
-		antigravityModelCapabilityHints{ModelIDs: map[string]struct{}{"old": {}}},
+		antigravityModelCapabilityHints{
+			ModelIDs:         map[string]struct{}{"gemini-3-flash": {}},
+			grantFingerprint: coreauth.AntigravityAuthGrantFingerprint(auth),
+		},
 	)
 	var calls atomic.Int32
 	previous := http.DefaultTransport
@@ -102,8 +105,8 @@ func TestAntigravityVersionChangeKeepsPersistedHintsAsStaleFallback(t *testing.T
 	svc.fetchAntigravityModelCapabilityHintsForAuth(t.Context(), auth)
 	currentUA.Store(antigravityNewTestUA)
 	hints := svc.fetchAntigravityModelCapabilityHintsForAuth(t.Context(), auth)
-	if _, ok := hints.ModelIDs["old"]; !ok {
-		t.Fatal("failed version refresh discarded the persisted fallback")
+	if hints.ModelIDs != nil {
+		t.Fatal("unverified persisted hints crossed the client-version boundary")
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("persisted hints suppressed the new version probe: requests=%d", calls.Load())
@@ -116,7 +119,7 @@ func TestAntigravityVersionChangeKeepsPersistedHintsAsStaleFallback(t *testing.T
 	}
 }
 
-func TestAntigravityVersionChangeWithFreshPersistedHintsStillProbesAndKeepsFallback(t *testing.T) {
+func TestAntigravityVersionChangeWithFreshPersistedHintsStillProbes(t *testing.T) {
 	resetAntigravityCapabilityCache()
 	t.Cleanup(resetAntigravityCapabilityCache)
 	currentUA := overrideAntigravityModelUserAgent(t)
@@ -131,10 +134,11 @@ func TestAntigravityVersionChangeWithFreshPersistedHintsStillProbesAndKeepsFallb
 	auth.Metadata[antigravityPersistedHintsMetaKey] = buildPersistedAntigravityCapabilityHintsValue(
 		"project-version-fresh-persisted", "https://version.invalid",
 		antigravityModelCapabilityHints{
-			ModelIDs:         map[string]struct{}{"old": {}},
+			ModelIDs:         map[string]struct{}{"gemini-3-flash": {}},
 			updatedAt:        baseTime.Add(-5 * time.Minute),
 			expiresAt:        baseTime.Add(antigravityCapabilityCacheTTL - 5*time.Minute),
 			routeFingerprint: sdkauth.AntigravityCapabilityRouteFingerprint("", antigravityOldTestUA),
+			grantFingerprint: coreauth.AntigravityAuthGrantFingerprint(auth),
 		},
 	)
 
@@ -148,19 +152,18 @@ func TestAntigravityVersionChangeWithFreshPersistedHintsStillProbesAndKeepsFallb
 
 	// Same client version reuses the fresh persisted hints without issuing a network probe.
 	hintsSame := svc.fetchAntigravityModelCapabilityHintsForAuth(t.Context(), auth)
-	if _, ok := hintsSame.ModelIDs["old"]; !ok {
+	if _, ok := hintsSame.ModelIDs["gemini-3-flash"]; !ok {
 		t.Fatal("same version did not restore persisted hints")
 	}
 	if calls.Load() != 0 {
 		t.Fatalf("same version with fresh persisted hints probed upstream: calls=%d", calls.Load())
 	}
 
-	// Switching client version must not treat the old version's persisted hints as fresh,
-	// while still keeping them as stale fallback when the new-version probe fails.
+	// Changing versions requires a catalog verified on that route.
 	currentUA.Store(antigravityNewTestUA)
 	hintsNew := svc.fetchAntigravityModelCapabilityHintsForAuth(t.Context(), auth)
-	if _, ok := hintsNew.ModelIDs["old"]; !ok {
-		t.Fatal("failed new-version probe discarded persisted stale fallback")
+	if hintsNew.ModelIDs != nil {
+		t.Fatal("old-version hints became authorized after failed new-version probe")
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("fresh persisted hints from old version suppressed new-version probe: calls=%d", calls.Load())
@@ -312,18 +315,18 @@ func TestAntigravityCapabilityProbeRefreshesOnClientVersionChange(t *testing.T) 
 
 func TestAntigravityCapabilityKeyIncludesDefaultUserAgent(t *testing.T) {
 	auth := antigravityTestAuth("default-version-key", "https://example.com")
-	key := antigravityCapabilityKeyForRoute(auth, "https://example.com", "", antigravityModelUserAgentForAuth(auth))
+	key := antigravityCapabilityKeyForRoute(auth, "https://example.com", "", resolveAntigravityModelUserAgent(auth))
 	if !strings.Contains(key, misc.AntigravityUserAgent()) {
 		t.Fatal("default runtime client version is absent from the catalog cache key")
 	}
 	const metadataUA = "antigravity/hub/2.23.0 darwin/arm64"
 	const attributeUA = "antigravity/hub/2.24.0 darwin/arm64"
 	auth.Metadata["user_agent"] = metadataUA
-	if got := antigravityModelUserAgentForAuth(auth); got != metadataUA {
+	if got := resolveAntigravityModelUserAgent(auth); got != metadataUA {
 		t.Fatalf("metadata User-Agent = %q, want %q", got, metadataUA)
 	}
-	auth.Attributes["user_agent"] = attributeUA + " " + misc.AntigravityNodeAPIClientUA
-	if got := antigravityModelUserAgentForAuth(auth); got != attributeUA {
+	auth.Attributes["user_agent"] = attributeUA + " google-api-nodejs-client/10.3.0"
+	if got := resolveAntigravityModelUserAgent(auth); got != attributeUA {
 		t.Fatalf("attribute User-Agent = %q, want normalized runtime value %q", got, attributeUA)
 	}
 }

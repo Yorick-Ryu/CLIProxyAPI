@@ -2,9 +2,8 @@ package signature
 
 import (
 	"fmt"
-	"strings"
-
 	"github.com/MoeForge/moego/base64"
+	"strings"
 )
 
 // InspectAntigravityClaudeCAQSSignature validates the double-base64 CAQS
