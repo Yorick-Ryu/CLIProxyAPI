@@ -713,6 +713,7 @@ type websocketDirectCaptureExecutor struct {
 	streamItems               bool
 	failStatus                int
 	authIDs                   []string
+	callerScopes              []string
 	models                    []string
 	payloads                  [][]byte
 	requiredUpstreamWebsocket []bool
@@ -812,13 +813,16 @@ func (e *websocketDirectCaptureExecutor) Execute(context.Context, *coreauth.Auth
 	return coreexecutor.Response{}, errors.New("not implemented")
 }
 
-func (e *websocketDirectCaptureExecutor) ExecuteStream(ctx context.Context, auth *coreauth.Auth, req coreexecutor.Request, _ coreexecutor.Options) (*coreexecutor.StreamResult, error) {
+func (e *websocketDirectCaptureExecutor) ExecuteStream(ctx context.Context, auth *coreauth.Auth, req coreexecutor.Request, opts coreexecutor.Options) (*coreexecutor.StreamResult, error) {
 	authID := ""
 	if auth != nil {
 		authID = auth.ID
 	}
 	e.mu.Lock()
 	e.authIDs = append(e.authIDs, authID)
+	if opts.WebsocketCallerScope != nil {
+		e.callerScopes = append(e.callerScopes, *opts.WebsocketCallerScope)
+	}
 	e.models = append(e.models, req.Model)
 	e.payloads = append(e.payloads, bytes.Clone(req.Payload))
 	e.requiredUpstreamWebsocket = append(e.requiredUpstreamWebsocket, coreexecutor.RequiredUpstreamWebsocket(ctx))
