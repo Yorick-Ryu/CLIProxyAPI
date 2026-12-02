@@ -86,6 +86,20 @@ func WithDeferredAPICapture(ctx context.Context, capture *DeferredAPICapture) co
 	return context.WithValue(ctx, deferredAPICaptureKey{}, capture)
 }
 
+// WithDeferredAPICaptureEnabled attaches a scoped DeferredAPICapture to ctx and
+// re-enables error-only capture for this context and its descendants, overriding
+// an ancestor's WithDeferredAPIRequestCaptureDisabled policy.
+func WithDeferredAPICaptureEnabled(ctx context.Context, capture *DeferredAPICapture) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if capture == nil {
+		return ctx
+	}
+	ctx = context.WithValue(ctx, deferredAPIRequestCaptureDisabledKey{}, false)
+	return context.WithValue(ctx, deferredAPICaptureKey{}, capture)
+}
+
 // DeferredAPICaptureFromContext returns the request-scoped DeferredAPICapture carried by ctx, if any.
 func DeferredAPICaptureFromContext(ctx context.Context) *DeferredAPICapture {
 	if ctx == nil {

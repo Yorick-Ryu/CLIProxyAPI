@@ -415,9 +415,11 @@ func (w *ResponseWriterWrapper) Finalize(c *gin.Context) error {
 
 	// Local diagnostics must not turn a recovered retry or client cancellation into an error response.
 	capture := w.deferredAPICapture
-	if capture == nil {
+	if capture == nil || (!capture.HasPayload() && !capture.HasRequests()) {
 		if value, exists := c.Get(logging.DeferredAPIResponseContextKey); exists {
-			capture, _ = value.(*logging.DeferredAPICapture)
+			if ctxCapture, ok := value.(*logging.DeferredAPICapture); ok && ctxCapture != nil {
+				capture = ctxCapture
+			}
 		}
 	}
 	slicesAPIResponseError = append(slicesAPIResponseError, capture.ResponseDiagnostics()...)
@@ -569,10 +571,7 @@ func (w *ResponseWriterWrapper) extractDeferredAPIRequest(c *gin.Context) []byte
 }
 
 func (w *ResponseWriterWrapper) extractDeferredAPIResponse(c *gin.Context) []byte {
-	if w != nil && w.deferredAPICapture != nil {
-		if !w.deferredAPICapture.HasPayload() {
-			return nil
-		}
+	if w != nil && w.deferredAPICapture != nil && w.deferredAPICapture.HasPayload() {
 		return w.deferredAPICapture.RenderAPIResponse()
 	}
 	if c == nil {

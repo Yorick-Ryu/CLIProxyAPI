@@ -621,6 +621,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 	passthroughModelName := ""
 	upstreamMode := responsesWebsocketUpstreamModeUnknown
 	upstreamWebsocketAuthID := ""
+	var retainedTurnCapture *logging.DeferredAPICapture
 	sessionAuthByIDWithSource := func(authID string) (*coreauth.Auth, bool, bool) {
 		if h == nil || h.AuthManager == nil {
 			return nil, false, false
@@ -1029,6 +1030,11 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 			turnStartEpoch := inputEpoch.Load()
 			var cliCancel handlers.APIHandlerCancelFunc
 			cliCtx, cliCancel = h.GetContextWithCancel(h, c, turnExecutionParent)
+			var turnCapture *logging.DeferredAPICapture
+			if !requestLogEnabled && !nativeWebsocketPassthrough {
+				turnCapture = logging.NewDeferredAPICapture()
+				cliCtx = logging.WithDeferredAPICaptureEnabled(cliCtx, turnCapture)
+			}
 			cliCtx = cliproxyexecutor.WithDownstreamWebsocket(cliCtx)
 			if !nativeWebsocketPassthrough && !ojson.GetBytesNoCopy(payload, "instructions").Exists() {
 				if inherited := ojson.GetBytesNoCopy(requestJSON, "instructions"); inherited.Exists() {
@@ -1174,6 +1180,17 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 				},
 			)
 			cliCancel(nil)
+			if turnCapture != nil {
+				if (forwardErrMsg != nil || errForward != nil) && (turnCapture.HasRequests() || turnCapture.HasPayload()) {
+					if retainedTurnCapture != nil && retainedTurnCapture != turnCapture {
+						retainedTurnCapture.Close()
+					}
+					retainedTurnCapture = turnCapture
+					c.Set(logging.DeferredAPIResponseContextKey, turnCapture)
+				} else {
+					turnCapture.Close()
+				}
+			}
 			if errForward != nil {
 				wsTerminateErr = errForward
 				switch {

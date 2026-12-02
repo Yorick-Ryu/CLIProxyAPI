@@ -581,3 +581,36 @@ func TestSummarizeErrorBodyRedactsInlineSecrets(t *testing.T) {
 		})
 	}
 }
+
+func TestWithDeferredAPICaptureEnabledOverridesDisabledParent(t *testing.T) {
+	connCapture := logging.NewDeferredAPICapture()
+	parent := logging.WithDeferredAPICapture(context.Background(), connCapture)
+	socketCtx := logging.WithDeferredAPIRequestCaptureDisabled(parent)
+	if !logging.DeferredAPIRequestCaptureDisabled(socketCtx) {
+		t.Fatalf("expected socketCtx to disable deferred capture")
+	}
+
+	turnCapture := logging.NewDeferredAPICapture()
+	defer turnCapture.Close()
+	turnCtx := logging.WithDeferredAPICaptureEnabled(socketCtx, turnCapture)
+	inheritedCtx := logging.InheritDeferredCapture(context.Background(), turnCtx)
+
+	cfg := &config.Config{}
+	RecordAPIRequest(inheritedCtx, cfg, UpstreamRequestLog{
+		URL:    "https://example.invalid/v1internal:streamGenerateContent",
+		Method: http.MethodPost,
+		Body:   []byte(`{"request":{"systemInstruction":{"parts":[{"text":"ws-turn-prompt"}]}}}`),
+	})
+	RecordAPIResponseMetadata(inheritedCtx, cfg, http.StatusTooManyRequests, http.Header{"Content-Type": []string{"application/json"}})
+	AppendAPIResponseChunk(inheritedCtx, cfg, []byte(`{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}`))
+
+	if !turnCapture.HasRequests() || !strings.Contains(string(turnCapture.RenderAPIRequests()), "ws-turn-prompt") {
+		t.Fatalf("turnCapture missing recorded upstream request: %q", string(turnCapture.RenderAPIRequests()))
+	}
+	if !turnCapture.HasPayload() || !strings.Contains(string(turnCapture.RenderAPIResponse()), "RESOURCE_EXHAUSTED") {
+		t.Fatalf("turnCapture missing recorded upstream response: %q", string(turnCapture.RenderAPIResponse()))
+	}
+	if connCapture.HasRequests() || connCapture.HasPayload() {
+		t.Fatalf("closed connection-level capture must remain empty")
+	}
+}

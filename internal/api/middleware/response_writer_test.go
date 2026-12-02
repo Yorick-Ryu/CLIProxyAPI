@@ -318,12 +318,14 @@ func TestHasActionableError(t *testing.T) {
 
 type recordingRequestLogger struct {
 	loggedCalls  []int
+	apiRequests  [][]byte
 	apiResponses [][]byte
 	enabled      bool
 }
 
 func (l *recordingRequestLogger) LogRequest(url, method string, requestHeaders map[string][]string, body []byte, statusCode int, responseHeaders map[string][]string, response, websocketTimeline, apiRequest, apiResponse, apiWebsocketTimeline []byte, apiResponseErrors []*interfaces.ErrorMessage, requestID string, requestTimestamp, apiResponseTimestamp time.Time) error {
 	l.loggedCalls = append(l.loggedCalls, statusCode)
+	l.apiRequests = append(l.apiRequests, bytes.Clone(apiRequest))
 	l.apiResponses = append(l.apiResponses, bytes.Clone(apiResponse))
 	return nil
 }
@@ -339,6 +341,7 @@ func (l *recordingRequestLogger) IsEnabled() bool {
 func (l *recordingRequestLogger) LogRequestWithOptions(url, method string, requestHeaders map[string][]string, body []byte, statusCode int, responseHeaders map[string][]string, response, websocketTimeline, apiRequest, apiResponse, apiWebsocketTimeline []byte, apiResponseErrors []*interfaces.ErrorMessage, force bool, requestID string, requestTimestamp, apiResponseTimestamp time.Time) error {
 	if force || l.enabled {
 		l.loggedCalls = append(l.loggedCalls, statusCode)
+		l.apiRequests = append(l.apiRequests, bytes.Clone(apiRequest))
 		l.apiResponses = append(l.apiResponses, bytes.Clone(apiResponse))
 	}
 	return nil
@@ -417,6 +420,45 @@ func TestFinalizeForceLogUsesDeferredAPIResponse(t *testing.T) {
 		}
 		if len(logger.apiResponses) != 1 || !strings.Contains(string(logger.apiResponses[0]), "local cooldown") {
 			t.Fatalf("logged API response = %q, want fallback local error", logger.apiResponses)
+		}
+	})
+
+	t.Run("closed connection-level capture falls back to failed turn capture on context", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+
+		connCapture := logging.NewDeferredAPICapture()
+		connCapture.Close()
+
+		turnCapture := logging.NewDeferredAPICapture()
+		reqBody := []byte(`{"systemInstruction":{"parts":[{"text":"trigger prompt"}]}}`)
+		turnCapture.RecordRequest(reqBody, func(index int, capturedAt time.Time, capturedBody []byte, bodyEmpty, bodyTruncated bool) logging.DeferredAPIRequest {
+			return func() []byte {
+				return append([]byte("=== API REQUEST 1 ===\n"), capturedBody...)
+			}
+		})
+		turnCapture.RecordResponseMetadata(http.StatusTooManyRequests, http.Header{"Content-Type": []string{"application/json"}})
+		turnCapture.AppendResponseChunk([]byte(`{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}`))
+		c.Set(logging.DeferredAPIResponseContextKey, turnCapture)
+
+		logger := &recordingRequestLogger{enabled: false}
+		wrapper := &ResponseWriterWrapper{
+			ResponseWriter:     c.Writer,
+			logger:             logger,
+			logOnErrorOnly:     true,
+			deferredAPICapture: connCapture,
+			statusCode:         http.StatusTooManyRequests,
+			requestInfo:        &RequestInfo{URL: "/v1/responses", Method: http.MethodGet, Timestamp: time.Now()},
+		}
+		if errFinalize := wrapper.Finalize(c); errFinalize != nil {
+			t.Fatalf("Finalize error: %v", errFinalize)
+		}
+		if len(logger.apiRequests) != 1 || !strings.Contains(string(logger.apiRequests[0]), "trigger prompt") {
+			t.Fatalf("logged apiRequests = %q, want turn capture request body", logger.apiRequests)
+		}
+		if len(logger.apiResponses) != 1 || !strings.Contains(string(logger.apiResponses[0]), "RESOURCE_EXHAUSTED") {
+			t.Fatalf("logged apiResponses = %q, want turn capture response body", logger.apiResponses)
 		}
 	})
 
