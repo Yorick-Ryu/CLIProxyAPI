@@ -364,7 +364,6 @@ func (w *responsesWebsocketWriter) closeWithPayloadAndCloseFrame(payload []byte,
 	if hook := responsesWebsocketBeforeTerminalWriteHook.Load(); hook != nil && *hook != nil {
 		(*hook)()
 	}
-	w.conn.EnableWriteCompression(len(payload) >= 1024)
 	errWrite := w.conn.WriteMessage(websocket.TextMessage, payload)
 	if errWrite == nil && closeCode > 0 {
 		closePayload := websocket.FormatCloseMessage(closeCode, truncateWebsocketCloseReason(closeReason, wsCloseReasonMaxBytes))

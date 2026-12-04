@@ -8291,9 +8291,15 @@ func TestResponsesWebsocketPayloadCompression(t *testing.T) {
 				_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 				_ = conn.SetCompressionLevel(6)
 				writer := newResponsesWebsocketWriter(conn)
-				for _, payload := range payloads {
+				for i, payload := range payloads {
 					if _, _, err := conn.ReadMessage(); err != nil {
 						t.Error(err)
+						return
+					}
+					if i == len(payloads)-1 {
+						if wrote, errClose := writer.closeWithPayload(payload); !wrote || errClose != nil {
+							t.Errorf("terminal payload written=%v, error=%v", wrote, errClose)
+						}
 						return
 					}
 					if err := writeResponsesWebsocketPayload(writer, nil, payload, time.Time{}); err != nil {
@@ -8318,7 +8324,7 @@ func TestResponsesWebsocketPayloadCompression(t *testing.T) {
 			}
 			defer conn.Close()
 			_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-			for _, payload := range payloads {
+			for i, payload := range payloads {
 				wire.received.Reset()
 				if err := conn.WriteMessage(websocket.TextMessage, []byte("next")); err != nil {
 					t.Fatal(err)
@@ -8334,10 +8340,11 @@ func TestResponsesWebsocketPayloadCompression(t *testing.T) {
 					t.Fatal("no wire bytes captured")
 				}
 				compressed := wire.received.Bytes()[0]&0x40 != 0
-				if want := negotiate && len(payload) >= 1024; compressed != want {
-					t.Fatalf("%d byte payload compressed=%v want %v", len(payload), compressed, want)
+				if compressed != negotiate {
+					t.Fatalf("%d byte payload compressed=%v want %v", len(payload), compressed, negotiate)
 				}
-				if compressed && wire.received.Len() >= len(payload) {
+				// The terminal payload is too short to expect savings from compression.
+				if compressed && i < len(payloads)-1 && wire.received.Len() >= len(payload) {
 					t.Fatal("compressible message did not save wire bytes")
 				}
 			}
