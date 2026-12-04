@@ -22,6 +22,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/credentialweight"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher/synthesizer"
 	sdkAuth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -217,7 +218,19 @@ func setSourceAuthFileDisabled(path string, disabled bool) error {
 	if path == "" {
 		return fmt.Errorf("source auth path is empty")
 	}
-	data, errRead := os.ReadFile(path)
+	targetPath := path
+	info, errLstat := os.Lstat(path)
+	if errLstat != nil {
+		return errLstat
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		resolvedPath, errResolve := filepath.EvalSymlinks(path)
+		if errResolve != nil {
+			return errResolve
+		}
+		targetPath = resolvedPath
+	}
+	data, errRead := os.ReadFile(targetPath)
 	if errRead != nil {
 		return errRead
 	}
@@ -236,7 +249,7 @@ func setSourceAuthFileDisabled(path string, disabled bool) error {
 	if errMarshal != nil {
 		return fmt.Errorf("marshal auth file: %w", errMarshal)
 	}
-	if errWrite := os.WriteFile(path, raw, 0o600); errWrite != nil {
+	if errWrite := misc.WriteFileAtomic(targetPath, raw, 0o600); errWrite != nil {
 		return errWrite
 	}
 	return nil
@@ -1026,18 +1039,26 @@ func (h *Handler) mergeExistingAuthFileMetadata(record *coreauth.Auth) {
 			fullPath = strings.TrimSpace(record.Attributes[coreauth.AttributePath])
 		}
 		if fullPath == "" {
-			targetFile := record.FileName
+			targetFile := coreauth.EnsureAuthJSONFileName(strings.TrimSpace(record.FileName))
 			if targetFile == "" {
-				targetFile = record.ID
+				targetFile = coreauth.EnsureAuthJSONFileName(strings.TrimSpace(record.ID))
 			}
 			if targetFile != "" {
 				fullPath = filepath.Join(cfg.AuthDir, targetFile)
 			}
 		}
 		if fullPath != "" {
+			var canonicalMap map[string]any
 			if raw, errRead := os.ReadFile(fullPath); errRead == nil && len(raw) > 0 {
-				_ = json.Unmarshal(raw, &existingMap)
+				_ = json.Unmarshal(raw, &canonicalMap)
 			}
+			var legacyMap map[string]any
+			if legacyPath := coreauth.LegacyExtensionlessAuthPath(record, fullPath, cfg.AuthDir, ""); legacyPath != "" {
+				if legacyRaw, errLegacyRead := os.ReadFile(legacyPath); errLegacyRead == nil && len(legacyRaw) > 0 {
+					_ = json.Unmarshal(legacyRaw, &legacyMap)
+				}
+			}
+			existingMap = coreauth.OverlayAuthMetadataMaps(canonicalMap, legacyMap)
 		}
 	}
 

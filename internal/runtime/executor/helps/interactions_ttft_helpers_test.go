@@ -97,14 +97,18 @@ func TestObservePluginExecutorStreamTTFT_PrettyPrintedBareJSON(t *testing.T) {
 	}
 }
 
-func TestSplitSSEEventData(t *testing.T) {
-	got := splitSSEEventData([]byte("event: a\ndata: {\"x\":1}\n\n: comment\r\ndata: {\"y\":\r\ndata: 2}\r\n\r\n"))
+func TestObservePluginExecutorStreamEvents(t *testing.T) {
+	var got []string
+	observePluginExecutorStreamEvents([]byte("event: a\ndata: {\"x\":1}\n\n: comment\r\ndata: {\"y\":\r\ndata: 2}\r\n\r\n"), func(event []byte) bool {
+		got = append(got, string(event))
+		return false
+	})
 	want := []string{`{"x":1}`, "{\"y\":\n2}"}
 	if len(got) != len(want) {
 		t.Fatalf("got %d events %q, want %d", len(got), got, len(want))
 	}
 	for i := range want {
-		if string(got[i]) != want[i] {
+		if got[i] != want[i] {
 			t.Fatalf("event %d = %q, want %q", i, got[i], want[i])
 		}
 	}
