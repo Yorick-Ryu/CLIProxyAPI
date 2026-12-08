@@ -20,6 +20,8 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/claude"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
 
 func TestLocalErrorsAreSeparateFromUpstreamResponses(t *testing.T) {
@@ -194,25 +196,54 @@ func TestUpstreamOnly429ErrorLogs(t *testing.T) {
 		upstreamStatus int
 		inBand429      bool
 		wantLog        bool
+		providers      []string
+		stream         bool
+		count          bool
 	}{
-		{name: "local 429", enabled: true, status: http.StatusTooManyRequests},
-		{name: "local 429 after upstream 200", enabled: true, status: http.StatusTooManyRequests, upstreamStatus: http.StatusOK},
-		{name: "upstream HTTP 429", enabled: true, status: http.StatusTooManyRequests, upstreamStatus: http.StatusTooManyRequests, wantLog: true},
-		{name: "upstream in-band 429", enabled: true, status: http.StatusTooManyRequests, upstreamStatus: http.StatusOK, inBand429: true, wantLog: true},
-		{name: "recovered 429", enabled: true, status: http.StatusOK, upstreamStatus: http.StatusTooManyRequests},
-		{name: "local 500", enabled: true, status: http.StatusInternalServerError, wantLog: true},
-		{name: "policy disabled", status: http.StatusTooManyRequests, wantLog: true},
+		{name: "local Antigravity 429", providers: []string{"antigravity"}, enabled: true, status: http.StatusTooManyRequests},
+		{name: "local Antigravity stream 429 after upstream 200", providers: []string{"antigravity"}, stream: true, enabled: true, status: http.StatusTooManyRequests, upstreamStatus: http.StatusOK},
+		{name: "local Antigravity count 429", providers: []string{"antigravity"}, count: true, enabled: true, status: http.StatusTooManyRequests},
+		{name: "Antigravity upstream HTTP 429", providers: []string{"antigravity"}, enabled: true, status: http.StatusTooManyRequests, upstreamStatus: http.StatusTooManyRequests, wantLog: true},
+		{name: "Antigravity upstream in-band 429", providers: []string{"antigravity"}, stream: true, enabled: true, status: http.StatusTooManyRequests, upstreamStatus: http.StatusOK, inBand429: true, wantLog: true},
+		{name: "Codex websocket 429", providers: []string{"codex"}, stream: true, enabled: true, status: http.StatusTooManyRequests, upstreamStatus: http.StatusSwitchingProtocols, wantLog: true},
+		{name: "local Codex 429", providers: []string{"codex"}, enabled: true, status: http.StatusTooManyRequests, wantLog: true},
+		{name: "mixed route", providers: []string{"antigravity", "codex"}, enabled: true, status: http.StatusTooManyRequests, wantLog: true},
+		{name: "unresolved route", enabled: true, status: http.StatusTooManyRequests, wantLog: true},
+		{name: "recovered 429", providers: []string{"antigravity"}, enabled: true, status: http.StatusOK, upstreamStatus: http.StatusTooManyRequests},
+		{name: "local 500", providers: []string{"antigravity"}, enabled: true, status: http.StatusInternalServerError, wantLog: true},
+		{name: "policy disabled", providers: []string{"antigravity"}, status: http.StatusTooManyRequests, wantLog: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logsDir := t.TempDir()
 			logger := logging.NewFileRequestLogger(false, logsDir, "", 10)
 			logger.SetUpstreamOnly429ErrorLogs(tc.enabled)
 			cfg := &config.Config{}
+			manager := coreauth.NewManager(nil, nil, nil)
 			router := gin.New()
 			router.Use(RequestLoggingMiddleware(logger))
 			router.POST("/v1/responses", func(c *gin.Context) {
 				ctx := c.Request.Context()
-				if tc.upstreamStatus != 0 {
+				if len(tc.providers) > 0 {
+					req := coreexecutor.Request{Model: "test-upstream"}
+					switch {
+					case tc.stream:
+						_, _ = manager.ExecuteStream(ctx, tc.providers, req, coreexecutor.Options{})
+					case tc.count:
+						_, _ = manager.ExecuteCount(ctx, tc.providers, req, coreexecutor.Options{})
+					default:
+						_, _ = manager.Execute(ctx, tc.providers, req, coreexecutor.Options{})
+					}
+				}
+				switch tc.upstreamStatus {
+				case 0:
+				case http.StatusSwitchingProtocols:
+					helps.RecordAPIWebsocketRequest(ctx, cfg, helps.UpstreamRequestLog{
+						Method: http.MethodGet,
+						Body:   []byte(`{"model":"test-upstream"}`),
+					})
+					helps.RecordAPIWebsocketHandshake(ctx, cfg, tc.upstreamStatus, nil)
+					helps.AppendCodexAPIWebsocketResponse(ctx, cfg, []byte(`{"type":"error","status":429,"details":{"marker":"upstream-response"}}`))
+				default:
 					helps.RecordAPIRequest(ctx, cfg, helps.UpstreamRequestLog{
 						Method: http.MethodPost,
 						Body:   []byte(`{"model":"test-upstream"}`),
@@ -242,7 +273,7 @@ func TestUpstreamOnly429ErrorLogs(t *testing.T) {
 				if errRead != nil {
 					t.Fatal(errRead)
 				}
-				if !bytes.Contains(data, []byte(`{"model":"test-upstream"}`)) || !bytes.Contains(data, []byte(`{"marker":"upstream-response"}`)) {
+				if !bytes.Contains(data, []byte(`{"model":"test-upstream"}`)) || !bytes.Contains(data, []byte(`"marker":"upstream-response"`)) {
 					t.Fatal("the detailed log lost the upstream request or response")
 				}
 			}

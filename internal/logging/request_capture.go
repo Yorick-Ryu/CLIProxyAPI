@@ -174,6 +174,8 @@ type DeferredAPICapture struct {
 	diagnostics          []string
 	diagnosticsTruncated bool
 	upstreamRateLimited  bool
+	antigravityRoute     bool
+	otherRoute           bool
 	closed               bool
 }
 
@@ -396,14 +398,33 @@ func (c *DeferredAPICapture) MarkUpstreamRateLimited() {
 	}
 }
 
-// HasUpstreamRateLimit reports whether the request received an upstream 429.
-func (c *DeferredAPICapture) HasUpstreamRateLimit() bool {
+// RecordExecutionProviders scopes error-only logging to the resolved route.
+// A mixed or unknown route must retain its logs.
+func (c *DeferredAPICapture) RecordExecutionProviders(providers []string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
+	if len(providers) == 1 && providers[0] == "antigravity" {
+		c.antigravityRoute = true
+	} else {
+		c.otherRoute = true
+	}
+}
+
+// IsLocalAntigravityRateLimit reports whether a 429 can be attributed to a
+// local decision on an exclusively Antigravity route.
+func (c *DeferredAPICapture) IsLocalAntigravityRateLimit() bool {
 	if c == nil {
 		return false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.upstreamRateLimited
+	return c.antigravityRoute && !c.otherRoute && !c.upstreamRateLimited
 }
 
 // RecordResponseError marks the latest attempt as failed and retains bounded local

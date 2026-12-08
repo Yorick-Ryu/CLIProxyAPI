@@ -460,6 +460,7 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 	ctx = withAntigravityRequestCredentialTracking(ctx, req, opts)
 	ctx = withAntigravityAttemptedModels(ctx)
 	normalized := m.normalizeProviders(providers)
+	logging.DeferredAPICaptureFromContext(ctx).RecordExecutionProviders(normalized)
 	if len(normalized) == 0 {
 		return cliproxyexecutor.Response{}, &Error{Code: "provider_not_found", Message: "no provider supplied"}
 	}
@@ -663,6 +664,7 @@ func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req clip
 	ctx = withAntigravityRequestCredentialTracking(ctx, req, opts)
 	ctx = withAntigravityAttemptedModels(ctx)
 	normalized := m.normalizeProviders(providers)
+	logging.DeferredAPICaptureFromContext(ctx).RecordExecutionProviders(normalized)
 	if len(normalized) == 0 {
 		return cliproxyexecutor.Response{}, &Error{Code: "provider_not_found", Message: "no provider supplied"}
 	}
@@ -765,6 +767,7 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 		}
 	}
 	normalized := m.normalizeProviders(providers)
+	logging.DeferredAPICaptureFromContext(ctx).RecordExecutionProviders(normalized)
 	if len(normalized) == 0 {
 		return nil, &Error{Code: "provider_not_found", Message: "no provider supplied"}
 	}

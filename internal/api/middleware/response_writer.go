@@ -51,7 +51,7 @@ type ResponseWriterWrapper struct {
 	statusCode          int                         // statusCode stores the HTTP status code of the response.
 	headers             map[string][]string         // headers stores the response headers.
 	logOnErrorOnly      bool                        // logOnErrorOnly enables logging only when an error response is detected.
-	upstreamOnly429     bool                        // upstreamOnly429 skips detailed error logs for local 429s.
+	upstreamOnly429     bool                        // upstreamOnly429 skips detailed error logs for local Antigravity 429s.
 	deferredAPICapture  *logging.DeferredAPICapture // deferredAPICapture retains bounded upstream request/response attempts for error logs.
 	hijacked            bool                        // hijacked reports whether the underlying connection was hijacked.
 	panicked            bool                        // panicked records whether a handler panicked (even after committing a 2xx response).
@@ -403,7 +403,7 @@ func (w *ResponseWriterWrapper) Finalize(c *gin.Context) error {
 	}
 
 	hasAPIError := w.panicked || hasActionableError(c, finalStatusCode, slicesAPIResponseError)
-	if w.upstreamOnly429 && finalStatusCode == http.StatusTooManyRequests && !w.panicked && !w.deferredAPICapture.HasUpstreamRateLimit() {
+	if w.upstreamOnly429 && finalStatusCode == http.StatusTooManyRequests && !w.panicked && w.deferredAPICapture.IsLocalAntigravityRateLimit() {
 		hasAPIError = false
 	}
 	forceLog := w.logOnErrorOnly && hasAPIError && !w.logger.IsEnabled()

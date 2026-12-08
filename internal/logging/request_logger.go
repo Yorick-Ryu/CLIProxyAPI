@@ -212,12 +212,12 @@ func (l *FileRequestLogger) SetErrorLogsMaxFiles(maxFiles int) {
 	l.errorLogsMaxFiles = maxFiles
 }
 
-// SetUpstreamOnly429ErrorLogs updates the detailed error log policy for local 429s.
+// SetUpstreamOnly429ErrorLogs updates the detailed error log policy for local Antigravity 429s.
 func (l *FileRequestLogger) SetUpstreamOnly429ErrorLogs(enabled bool) {
 	l.upstreamOnly429ErrorLogs.Store(enabled)
 }
 
-// UpstreamOnly429ErrorLogs reports whether error-only logging skips local 429s.
+// UpstreamOnly429ErrorLogs reports whether error-only logging skips local Antigravity 429s.
 func (l *FileRequestLogger) UpstreamOnly429ErrorLogs() bool {
 	return l.upstreamOnly429ErrorLogs.Load()
 }

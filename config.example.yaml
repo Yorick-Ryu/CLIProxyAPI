@@ -1489,7 +1489,7 @@ observability:
     # When exceeded, the oldest error log files are deleted. Default is 10. Set to 0 to disable cleanup.
     error-logs-max-files: 10
 
-    # In error-only mode, keep detailed HTTP 429 logs only for requests that received an upstream 429.
+    # In error-only mode, skip detailed logs for local 429s on Antigravity-only routes.
     upstream-only-429-error-logs: false
 
     # Record proxy request/response logs. Management requests are excluded.

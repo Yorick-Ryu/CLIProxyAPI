@@ -3,7 +3,9 @@ package management
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sort"
@@ -22,6 +24,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/credentialweight"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -428,6 +431,15 @@ func (h *Handler) listAuthFilesFromDisk(c *gin.Context, pagination authFilesPagi
 		if data, errRead := os.ReadFile(full); errRead == nil {
 			var fieldBuf [9]ojson.Result
 			fields := ojson.GetManyBytesNoCopy(fieldBuf[:0], data, "type", "email", "project_id", "priority", coreauth.AttributeWeight, "note", "websockets", "organization_type", "rate_limit_tier")
+			if isV8 {
+				proxyURL := ojson.GetBytesNoCopy(data, "proxy_url").String()
+				if strings.TrimSpace(proxyURL) == "" {
+					proxyURL = ojson.GetBytesNoCopy(data, "proxy-url").String()
+				}
+				if endpoint := credentialProxyEndpoint(proxyURL); endpoint != "" {
+					fileData["proxy_endpoint"] = endpoint
+				}
+			}
 			typeValue := strings.Clone(fields[0].String())
 			emailValue := strings.Clone(fields[1].String())
 			fileData["type"] = typeValue
@@ -847,26 +859,7 @@ func (h *Handler) buildAuthFileEntryLocked(auth *coreauth.Auth, quota authFileQu
 				entry["rate_limit_tier"] = rateLimitTier
 			}
 		}
-		if cfgFields := extractV8CredentialConfigFields(auth); len(cfgFields) > 0 {
-			entry["config_fields"] = cfgFields
-			if v, ok := cfgFields["account_id"].(string); ok && strings.TrimSpace(v) != "" {
-				entry["account_id"] = v
-			}
-			if v, ok := cfgFields["plan_type"].(string); ok && strings.TrimSpace(v) != "" {
-				entry["plan_type"] = v
-			}
-			if v, ok := cfgFields["proxy_url"].(string); ok && strings.TrimSpace(v) != "" {
-				entry["proxy_url"] = v
-			} else if v, ok := cfgFields["proxy-url"].(string); ok && strings.TrimSpace(v) != "" {
-				entry["proxy_url"] = v
-			}
-			if v, ok := cfgFields["disable_cooling"].(bool); ok {
-				entry["disable_cooling"] = v
-			}
-			if v, ok := cfgFields["headers"]; ok {
-				entry["headers"] = v
-			}
-		}
+		addV8CredentialConfigSummary(entry, auth)
 		nowUTC := time.Now().UTC()
 		if exp, okExp := auth.AccessTokenExpirationTime(); okExp && !exp.IsZero() && exp.Unix() > 0 {
 			entry["access_token_expires_at"] = exp.UTC().Format(time.RFC3339)
@@ -1001,42 +994,84 @@ var v8CredentialConfigKeys = []string{
 	"account_id",
 	"chatgpt_user_id",
 	"plan_type",
-	"proxy_url",
-	"proxy-url",
 	"websockets",
 	"disable_cooling",
 	"priority",
 	"note",
 	"disabled",
-	"headers",
 }
 
 func extractV8CredentialConfigFields(auth *coreauth.Auth) map[string]any {
 	if auth == nil || len(auth.Metadata) == 0 {
 		return nil
 	}
+	// Existing inventory clients use config_fields as a complete snapshot for
+	// edit conflict checks. Omitting it triggers their credential-detail fallback.
+	for _, key := range [...]string{"headers", "proxy_url", "proxy-url"} {
+		if _, exists := auth.Metadata[key]; exists {
+			return nil
+		}
+	}
 	out := make(map[string]any, len(v8CredentialConfigKeys))
 	for _, key := range v8CredentialConfigKeys {
-		val, ok := auth.Metadata[key]
-		if !ok {
-			continue
+		if val, ok := auth.Metadata[key]; ok {
+			out[key] = val
 		}
-		if key == "headers" {
-			if rawMap, okMap := val.(map[string]any); okMap {
-				copied := make(map[string]any, len(rawMap))
-				for hk, hv := range rawMap {
-					copied[hk] = hv
-				}
-				out[key] = copied
-				continue
-			}
-		}
-		out[key] = val
 	}
 	if len(out) == 0 {
 		return nil
 	}
 	return out
+}
+
+func addV8CredentialConfigSummary(entry gin.H, auth *coreauth.Auth) {
+	if cfgFields := extractV8CredentialConfigFields(auth); len(cfgFields) > 0 {
+		entry["config_fields"] = cfgFields
+	}
+	for _, key := range [...]string{"account_id", "plan_type"} {
+		if value, ok := auth.Metadata[key].(string); ok && strings.TrimSpace(value) != "" {
+			entry[key] = value
+		}
+	}
+	if value, ok := auth.Metadata["disable_cooling"].(bool); ok {
+		entry["disable_cooling"] = value
+	}
+	proxyURL := strings.TrimSpace(auth.ProxyURL)
+	for _, key := range [...]string{"proxy_url", "proxy-url"} {
+		if proxyURL != "" {
+			break
+		}
+		value, _ := auth.Metadata[key].(string)
+		proxyURL = strings.TrimSpace(value)
+	}
+	if endpoint := credentialProxyEndpoint(proxyURL); endpoint != "" {
+		entry["proxy_endpoint"] = endpoint
+	}
+}
+
+func credentialProxyEndpoint(raw string) string {
+	setting, err := proxyutil.Parse(raw)
+	if err != nil || setting.Mode != proxyutil.ModeProxy {
+		return ""
+	}
+	addr, err := netip.ParseAddr(setting.URL.Hostname())
+	if err != nil {
+		return ""
+	}
+	port := setting.URL.Port()
+	if port == "" {
+		switch setting.URL.Scheme {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		}
+	}
+	number, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || number == 0 {
+		return ""
+	}
+	return net.JoinHostPort(addr.WithZone("").String(), strconv.FormatUint(number, 10))
 }
 
 func authWeightValue(auth *coreauth.Auth) (int64, bool) {
