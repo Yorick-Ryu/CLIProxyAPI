@@ -1,3 +1,3 @@
-upstream_version=v8.1.16
-upstream_commit=925a45feffcf925e6dc92bbea1c25421d8a07074
-integration_commit=7d3379f85e00b3922f919429106411351cb2605a
+upstream_version=v8.1.18
+upstream_commit=4b6f627dd4bd86c76248fd5f3e1fbbc01545bdc2
+integration_commit=7472d1a6efd02e7d402cd53c8f5a9a28d30d5d73
