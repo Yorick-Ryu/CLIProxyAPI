@@ -847,6 +847,26 @@ func (h *Handler) buildAuthFileEntryLocked(auth *coreauth.Auth, quota authFileQu
 				entry["rate_limit_tier"] = rateLimitTier
 			}
 		}
+		if cfgFields := extractV8CredentialConfigFields(auth); len(cfgFields) > 0 {
+			entry["config_fields"] = cfgFields
+			if v, ok := cfgFields["account_id"].(string); ok && strings.TrimSpace(v) != "" {
+				entry["account_id"] = v
+			}
+			if v, ok := cfgFields["plan_type"].(string); ok && strings.TrimSpace(v) != "" {
+				entry["plan_type"] = v
+			}
+			if v, ok := cfgFields["proxy_url"].(string); ok && strings.TrimSpace(v) != "" {
+				entry["proxy_url"] = v
+			} else if v, ok := cfgFields["proxy-url"].(string); ok && strings.TrimSpace(v) != "" {
+				entry["proxy_url"] = v
+			}
+			if v, ok := cfgFields["disable_cooling"].(bool); ok {
+				entry["disable_cooling"] = v
+			}
+			if v, ok := cfgFields["headers"]; ok {
+				entry["headers"] = v
+			}
+		}
 		nowUTC := time.Now().UTC()
 		if exp, okExp := auth.AccessTokenExpirationTime(); okExp && !exp.IsZero() && exp.Unix() > 0 {
 			entry["access_token_expires_at"] = exp.UTC().Format(time.RFC3339)
@@ -974,6 +994,49 @@ func modelQuotaObservationPayload(provider string, states map[string]*coreauth.M
 		observations[model] = quotaObservationPayloadForProvider(provider, state.Quota)
 	}
 	return observations
+}
+
+var v8CredentialConfigKeys = []string{
+	"email",
+	"account_id",
+	"chatgpt_user_id",
+	"plan_type",
+	"proxy_url",
+	"proxy-url",
+	"websockets",
+	"disable_cooling",
+	"priority",
+	"note",
+	"disabled",
+	"headers",
+}
+
+func extractV8CredentialConfigFields(auth *coreauth.Auth) map[string]any {
+	if auth == nil || len(auth.Metadata) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(v8CredentialConfigKeys))
+	for _, key := range v8CredentialConfigKeys {
+		val, ok := auth.Metadata[key]
+		if !ok {
+			continue
+		}
+		if key == "headers" {
+			if rawMap, okMap := val.(map[string]any); okMap {
+				copied := make(map[string]any, len(rawMap))
+				for hk, hv := range rawMap {
+					copied[hk] = hv
+				}
+				out[key] = copied
+				continue
+			}
+		}
+		out[key] = val
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func authWeightValue(auth *coreauth.Auth) (int64, bool) {
