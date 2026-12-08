@@ -66,7 +66,7 @@ func (p codexErrorPolicy) inferWebsocketErrorStatus(payload []byte, headers http
 	if !ok {
 		return 0
 	}
-	if isCodexUsageLimitError(body) || isCodexBillingQuotaError(body) || p.isCapacityError(body, headers) {
+	if isCodexUsageLimitError(body) || isCodexAccountQuotaError(body) || p.isCapacityError(body, headers) {
 		return http.StatusTooManyRequests
 	}
 	if codexTerminalErrorIsContextLength(body) {
@@ -105,16 +105,17 @@ func (p codexErrorPolicy) websocketError(payload []byte) (error, bool) {
 
 	out := buildCodexWebsocketErrorPayload(payload, status)
 	isUsageLimit := isCodexUsageLimitError(out)
-	isBillingQuota := isCodexBillingQuotaError(out)
-	transientCapacity := !isUsageLimit && !isBillingQuota && p.isTransientCapacityError(out, headers)
+	isAccountQuota := isCodexAccountQuotaError(out)
+	credentialScoped := isAccountQuota || (isUsageLimit && !p.modelLevelCooling)
+	transientCapacity := !isUsageLimit && !isAccountQuota && p.isTransientCapacityError(out, headers)
 	errCode := status
-	if isBillingQuota {
+	if isAccountQuota {
 		errCode = http.StatusTooManyRequests
 	}
 	statusError := statusErr{
 		code:               errCode,
 		msg:                string(out),
-		credentialScoped:   isBillingQuota || (isUsageLimit && !p.modelLevelCooling),
+		credentialScoped:   credentialScoped,
 		transientRateLimit: transientCapacity && errCode == http.StatusTooManyRequests,
 		legacyCodexRetry:   p.legacyRetry,
 	}

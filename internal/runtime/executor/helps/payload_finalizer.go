@@ -83,7 +83,7 @@ func newPayloadFinalizer(cfg *config.Config, executor, model, protocol, root str
 	headers := opts.Headers.Clone()
 	var source []byte
 	if len(sourceModels) > 0 || payloadDefaultsMayMatch(cfg, model, requestedModel, protocol, opts.SourceFormat.String(), headers) ||
-		(cfg != nil && isCodexTargetExecutor(executor) && cfg.DisableImageGeneration == config.DisableImageGenerationOff) {
+		(cfg != nil && isCodexTargetExecutor(executor) && ResolveCodexDisableImageGenerationMode(cfg, auth) == config.DisableImageGenerationOff) {
 		source = append([]byte(nil), original...)
 	}
 	var formatCallback func(string)

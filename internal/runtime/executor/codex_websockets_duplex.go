@@ -430,8 +430,13 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 			nextOpts.Headers = turnHeaders
 			turnBaseModel := thinking.ParseSuffix(nextReq.Model).ModelName
 			if turnIsCompat := e.resolveCodexModelIsCompat(auth, nextReq, turnBaseModel); e.shouldCompactCompatResponsesTrigger(turnIsCompat, nextReq, nextOpts) {
-				if _, errExpand := e.expandCodexResponsesCompaction(auth, &nextReq, &nextOpts, turnBaseModel); errExpand != nil {
-					return emitDuplexError(http.StatusBadRequest, "invalid_request_error", "", "", errExpand.Error(), eventID)
+				if _, errExpand := e.expandCodexResponsesCompaction(streamCtx, auth, &nextReq, &nextOpts, turnBaseModel); errExpand != nil {
+					expandStatus := http.StatusBadRequest
+					var statusHolder interface{ StatusCode() int }
+					if errors.As(errExpand, &statusHolder) && statusHolder.StatusCode() > 0 {
+						expandStatus = statusHolder.StatusCode()
+					}
+					return emitDuplexError(expandStatus, "invalid_request_error", "", "", errExpand.Error(), eventID)
 				}
 				if prevID != "" || isAppend {
 					return rejectPreviousResponseNotFound(eventID)
@@ -486,7 +491,9 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 					if errors.As(errCompact, &statusHolder) && statusHolder.StatusCode() > 0 {
 						status = statusHolder.StatusCode()
 					}
-					if status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusTooManyRequests {
+					var requestScoped interface{ IsRequestScoped() bool }
+					isRequestScoped := errors.As(errCompact, &requestScoped) && requestScoped.IsRequestScoped()
+					if !isRequestScoped && (status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusTooManyRequests) {
 						failWithClassification(errCompact, true)
 						return false
 					}
@@ -555,6 +562,15 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 			if errPrepare != nil {
 				if cliproxyexecutor.IsUpstreamWebsocketTurnError(errPrepare) {
 					return rejectPreviousResponseNotFound(eventID)
+				}
+				var compactionErr *helps.CompactionHookError
+				if errors.As(errPrepare, &compactionErr) {
+					status := compactionErr.StatusCode()
+					errType := "invalid_request_error"
+					if status >= 500 {
+						errType = "server_error"
+					}
+					return emitDuplexError(status, errType, "", "", compactionErr.Error(), eventID)
 				}
 				if status := helps.CodexSessionInstructionErrorStatus(errPrepare); status != 0 {
 					errType := "invalid_request_error"
@@ -677,9 +693,22 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 					steerOpts.OriginalRequest = payload
 					steerOpts.Headers = steerHeaders
 					steerBaseModel := thinking.ParseSuffix(req.Model).ModelName
-					steerIsCompat, errExpand := e.expandCodexResponsesCompaction(auth, &steerReq, &steerOpts, steerBaseModel)
+					steerIsCompat, errExpand := e.expandCodexResponsesCompaction(streamCtx, auth, &steerReq, &steerOpts, steerBaseModel)
 					if errExpand != nil {
-						fail(statusErr{code: http.StatusBadRequest, msg: errExpand.Error()})
+						var compactionErr *helps.CompactionHookError
+						if errors.As(errExpand, &compactionErr) {
+							steerEventID := strings.Clone(strings.TrimSpace(ojson.GetBytesNoCopy(steerReq.Payload, "event_id").String()))
+							status := compactionErr.StatusCode()
+							errType := "invalid_request_error"
+							if status >= 500 {
+								errType = "server_error"
+							}
+							if !emitDuplexError(status, errType, "", "", compactionErr.Error(), steerEventID) {
+								return
+							}
+							continue
+						}
+						fail(compactionExpandError(errExpand))
 						return
 					}
 					if steerIsCompat && helps.HasResponsesCompactionTrigger(steerReq.Payload) {
@@ -699,7 +728,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 						payload = helps.PrepareCodexRequestMetadata(payload)
 					}
 					payload = helps.GuardCodexTurnStateBody(streamCtx, payload)
-					payload = helps.NewPayloadFinalizer(e.cfg, "codex-websockets", thinking.ParseSuffix(req.Model).ModelName, "codex", "", payload, steerReq, steerOpts)(payload)
+					payload = helps.NewPayloadFinalizer(e.cfg, "codex-websockets", thinking.ParseSuffix(req.Model).ModelName, "codex", "", payload, steerReq, steerOpts, auth)(payload)
 					payload, _ = ojson.SetBytes(payload, "type", "response.steer")
 					parent := ojson.GetBytes(payload, "previous_response_id").String()
 					if errMarker := helps.ValidateCodexSessionInstructionMarker(payload, opts.SourceFormat); errMarker != nil {
