@@ -201,6 +201,46 @@ func applyCodexIdentityConvergenceBody(cfg *config.Config, auth *cliproxyauth.Au
 	return result, state
 }
 
+// applyCodexIdentityConvergenceDoc rewrites Codex client metadata directly on
+// doc by operating only on the small client_metadata/prompt_cache_key envelope.
+func applyCodexIdentityConvergenceDoc(cfg *config.Config, auth *cliproxyauth.Auth, userPayload []byte, doc *ojson.Doc, clientHeaders http.Header, useDocAsSource bool) codexIdentityConvergenceState {
+	if codexIdentityConvergenceModeForAuth(cfg, auth) == codexIdentityConvergenceOff || doc == nil || doc.Len() == 0 {
+		return codexIdentityConvergenceState{}
+	}
+	metadata := doc.Get("client_metadata")
+	cache := doc.Get("prompt_cache_key")
+	var envelope []byte
+	if metadata.IsObject() && ojson.Valid(metadata.Raw) {
+		envelope = append([]byte(`{"client_metadata":`), metadata.Raw...)
+		if cache.Exists() {
+			envelope = append(envelope, `,"prompt_cache_key":`...)
+			envelope = append(envelope, cache.Raw...)
+		}
+		envelope = append(envelope, '}')
+	} else if cache.Exists() {
+		envelope = append([]byte(`{"prompt_cache_key":`), cache.Raw...)
+		envelope = append(envelope, '}')
+	} else {
+		envelope = []byte(`{}`)
+	}
+	sourcePayload := userPayload
+	if useDocAsSource {
+		sourcePayload = envelope
+	}
+	state := resolveCodexIdentityConvergenceState(cfg, auth, sourcePayload, envelope, clientHeaders)
+	if !state.enabled {
+		return state
+	}
+	updated, state := applyCodexIdentityConvergenceBodyValues(envelope, state)
+	if updatedMeta := util.GetGJSONBytesNoCopy(updated, "client_metadata"); updatedMeta.Exists() && (!metadata.Exists() || updatedMeta.Raw != metadata.Raw) {
+		_ = doc.SetRawBytes("client_metadata", []byte(updatedMeta.Raw))
+	}
+	if updatedCache := util.GetGJSONBytesNoCopy(updated, "prompt_cache_key"); cache.Exists() && updatedCache.Exists() && updatedCache.Raw != cache.Raw {
+		_ = doc.SetRawBytes("prompt_cache_key", []byte(updatedCache.Raw))
+	}
+	return state
+}
+
 // Preserve field insertion order and malformed-value behavior while operating
 // on the small metadata envelope rather than the full conversation.
 func applyCodexIdentityConvergenceBodyValues(rawJSON []byte, state codexIdentityConvergenceState) ([]byte, codexIdentityConvergenceState) {

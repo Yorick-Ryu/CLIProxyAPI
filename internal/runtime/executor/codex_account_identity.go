@@ -244,6 +244,72 @@ func applyCodexAccountIdentityBody(ctx context.Context, auth *cliproxyauth.Auth,
 	return rawJSON, state
 }
 
+// applyCodexAccountIdentityDoc remaps client-owned identifiers directly on doc
+// without materializing an intermediate copy of the full request.
+func applyCodexAccountIdentityDoc(ctx context.Context, auth *cliproxyauth.Auth, doc *ojson.Doc) codexAccountIdentityState {
+	state := resolveCodexAccountIdentityState(auth)
+	if !state.enabled || doc == nil || doc.Len() == 0 || !doc.Get("@this").IsObject() {
+		return state
+	}
+
+	metadata := doc.Get("client_metadata")
+	metadataJSON := metadata.Raw
+	for _, field := range codexAccountIdentityBodyFields {
+		path := strings.TrimPrefix(field.path, "client_metadata.")
+		value := ojson.Get(metadataJSON, path)
+		if value.Type != ojson.String || strings.TrimSpace(value.String()) == "" {
+			continue
+		}
+		updated, err := ojson.Set(metadataJSON, path, codexAccountIdentityUUID(state, field.kind, value.String()))
+		if err == nil {
+			metadataJSON = updated
+		}
+	}
+
+	if turnMetadata := strings.TrimSpace(ojson.Get(metadataJSON, "x-codex-turn-metadata").String()); turnMetadata != "" {
+		metadataJSON, _ = ojson.Set(metadataJSON, "x-codex-turn-metadata", remapCodexAccountIdentityJSON(turnMetadata, state))
+	}
+
+	if metadataJSON != metadata.Raw {
+		_ = doc.SetRawBytes("client_metadata", []byte(metadataJSON))
+	}
+
+	cacheValue := doc.Get("prompt_cache_key")
+	promptCacheKey := strings.TrimSpace(cacheValue.String())
+	if promptCacheKey != "" {
+		state.originalPromptCacheKey = strings.Clone(promptCacheKey)
+		state.promptCacheKey = codexAccountIdentityUUID(state, "session", promptCacheKey)
+		if state.promptCacheKey != promptCacheKey {
+			_ = doc.Set("prompt_cache_key", state.promptCacheKey)
+			state.promptCacheKeyWasRemapped = true
+		}
+	}
+
+	if input := doc.Get("input"); input.IsArray() {
+		var idx int
+		type turnEdit struct {
+			idx    int
+			mapped string
+		}
+		var turnEdits []turnEdit
+		input.ForEach(func(_, item ojson.Result) bool {
+			value := item.Get("internal_chat_message_metadata_passthrough.turn_id")
+			if value.Type == ojson.String && strings.TrimSpace(value.String()) != "" {
+				mapped := codexAccountIdentityUUID(state, "turn", value.String())
+				if mapped != value.String() {
+					turnEdits = append(turnEdits, turnEdit{idx: idx, mapped: mapped})
+				}
+			}
+			idx++
+			return true
+		})
+		for _, edit := range turnEdits {
+			_ = doc.Set(fmt.Sprintf("input.%d.internal_chat_message_metadata_passthrough.turn_id", edit.idx), edit.mapped)
+		}
+	}
+	return state
+}
+
 func codexAccountIdentitySessionValue(state codexAccountIdentityState, raw string) string {
 	raw = strings.TrimSpace(raw)
 	if state.promptCacheKeyWasRemapped && raw == state.originalPromptCacheKey {

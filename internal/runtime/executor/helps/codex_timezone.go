@@ -123,25 +123,22 @@ func alignTimeContextText(text, contextTag, zone string) string {
 	return text
 }
 
-// ApplyCodexRequestLocation is shared by HTTP, compact, and WebSocket preparation.
-// Account off disables the feature; egress uses the selected route; on uses the
-// account/proxy location before the global one; inherit follows the global switch.
-func ApplyCodexRequestLocation(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, body []byte) []byte {
-	if cfg == nil || !ojson.ValidBytes(body) {
-		return body
+func resolveCodexRequestLocation(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth) (codexRequestLocation, bool) {
+	if cfg == nil {
+		return codexRequestLocation{}, false
 	}
 	policy := config.CodexRequestLocationPolicy{Mode: "inherit"}
 	if auth != nil {
 		var err error
 		policy, err = config.CodexRequestLocationFromMetadata(auth.Metadata)
 		if err != nil {
-			return body
+			return codexRequestLocation{}, false
 		}
 	}
 	var location codexRequestLocation
 	switch policy.Mode {
 	case "off":
-		return body
+		return codexRequestLocation{}, false
 	case "egress":
 		location = codexTimezoneCache.resolve(ctx, cfg, auth)
 	case "on":
@@ -152,17 +149,83 @@ func ApplyCodexRequestLocation(ctx context.Context, cfg *config.Config, auth *cl
 		}
 	case "inherit":
 		if !cfg.Codex.RequestLocation.Enabled {
-			return body
+			return codexRequestLocation{}, false
 		}
 		location = codexRequestLocation(cfg.Codex.RequestLocation.CodexRequestLocation)
 	default:
-		return body
+		return codexRequestLocation{}, false
 	}
 	if location.Timezone == "" {
+		return codexRequestLocation{}, false
+	}
+	return location, true
+}
+
+// ApplyCodexRequestLocation is shared by HTTP, compact, and WebSocket preparation.
+// Account off disables the feature; egress uses the selected route; on uses the
+// account/proxy location before the global one; inherit follows the global switch.
+func ApplyCodexRequestLocation(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, body []byte) []byte {
+	if cfg == nil || !ojson.ValidBytes(body) {
+		return body
+	}
+	location, ok := resolveCodexRequestLocation(ctx, cfg, auth)
+	if !ok {
 		return body
 	}
 	body = alignEnvironmentTime(body, location.Timezone)
 	return alignWebSearchLocation(body, location)
+}
+
+// ApplyCodexRequestLocationDoc applies Codex location rewrites directly on doc.
+func ApplyCodexRequestLocationDoc(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, doc *ojson.Doc) {
+	if cfg == nil || doc == nil || doc.Len() == 0 {
+		return
+	}
+	location, ok := resolveCodexRequestLocation(ctx, cfg, auth)
+	if !ok {
+		return
+	}
+	alignEnvironmentTimeDoc(doc, location.Timezone)
+	alignWebSearchLocationDoc(doc, location)
+}
+
+func alignEnvironmentTimeDoc(doc *ojson.Doc, zone string) {
+	if doc == nil || doc.Len() == 0 {
+		return
+	}
+	for i, item := range doc.Get("input").Array() {
+		role := item.Get("role").String()
+		if role != "user" && role != "developer" {
+			continue
+		}
+		content := item.Get("content")
+		prefix := fmt.Sprintf("input.%d.content", i)
+		contextTag := "environment_context"
+		contentKind := "environments.environment_context"
+		if role == "developer" {
+			contextTag = "codex_apps_client_time_context"
+			contentKind = "additional_content.codex_apps_client_time_context"
+		}
+		kindValue := item.Get("internal_chat_message_metadata_passthrough.content_item_kinds")
+		kinds := kindValue.Array()
+		for j, part := range content.Array() {
+			if part.Get("type").String() != "input_text" {
+				continue
+			}
+			if kindValue.IsArray() && (j >= len(kinds) || kinds[j].String() != contentKind) {
+				continue
+			}
+			text := part.Get("text")
+			if text.Type != ojson.String {
+				continue
+			}
+			rawText := text.String()
+			aligned := alignTimeContextText(rawText, contextTag, zone)
+			if aligned != rawText {
+				_ = doc.Set(fmt.Sprintf("%s.%d.text", prefix, j), aligned)
+			}
+		}
+	}
 }
 
 type timezoneEntry struct {
@@ -329,4 +392,29 @@ func alignWebSearchLocation(body []byte, location codexRequestLocation) []byte {
 		}
 	}
 	return body
+}
+
+func alignWebSearchLocationDoc(doc *ojson.Doc, location codexRequestLocation) {
+	if doc == nil || doc.Len() == 0 {
+		return
+	}
+	if len(location.Country) != 2 || location.Country[0] < 'A' || location.Country[0] > 'Z' || location.Country[1] < 'A' || location.Country[1] > 'Z' || location.Region == "" || location.City == "" || location.Timezone == "" {
+		return
+	}
+	for _, field := range []string{location.Region, location.City} {
+		if utf8.RuneCountInString(field) > 128 || strings.IndexFunc(field, unicode.IsControl) >= 0 {
+			return
+		}
+	}
+	if _, err := time.LoadLocation(location.Timezone); err != nil {
+		return
+	}
+	value := map[string]string{"type": "approximate", "country": location.Country, "region": location.Region, "city": location.City, "timezone": location.Timezone}
+	for i, tool := range doc.Get("tools").Array() {
+		kind := tool.Get("type").String()
+		if kind != "web_search" && !strings.HasPrefix(kind, "web_search_") {
+			continue
+		}
+		_ = doc.Set(fmt.Sprintf("tools.%d.user_location", i), value)
+	}
 }

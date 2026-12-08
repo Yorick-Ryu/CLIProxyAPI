@@ -175,6 +175,43 @@ func PrepareCodexRequestMetadata(body []byte) []byte {
 	return prepareCodexTraceMetadataBody(body, true)
 }
 
+// PrepareCodexRequestMetadataDoc performs the same trace cleanup and turn
+// metadata normalization directly on doc without copying the enclosing request.
+func PrepareCodexRequestMetadataDoc(doc *ojson.Doc) {
+	if doc == nil || doc.Len() == 0 {
+		return
+	}
+	for _, field := range codexTraceFields {
+		for doc.Get(field).Exists() {
+			if err := doc.Delete(field); err != nil {
+				break
+			}
+		}
+	}
+	for _, field := range codexTraceMetadataFields {
+		value := doc.Get(field)
+		if !value.Exists() {
+			continue
+		}
+		if raw := codexTraceMetadataReplacement(value, false); raw != nil && string(raw) != value.Raw {
+			_ = doc.SetRawBytes(field, raw)
+		}
+	}
+	metadata := doc.Get("client_metadata")
+	if metadata.IsObject() {
+		raw := []byte(metadata.Raw)
+		updated := rewriteCodexTraceObject(raw, func(field string, nested ojson.Result) []byte {
+			if codexTraceMetadataField(field) {
+				return codexTraceMetadataReplacement(nested, field == "x-codex-turn-metadata")
+			}
+			return nil
+		})
+		if string(updated) != metadata.Raw {
+			_ = doc.SetRawBytes("client_metadata", updated)
+		}
+	}
+}
+
 // StripCodexTraceContextHeaders also handles mixed-case SDK headers and embedded
 // turn metadata. Explicit account/model header overrides are applied afterwards.
 func StripCodexTraceContextHeaders(headers http.Header) {

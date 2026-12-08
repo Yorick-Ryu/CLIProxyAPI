@@ -191,6 +191,32 @@ func GuardCodexTurnStateBody(ctx context.Context, body []byte) []byte {
 	return body
 }
 
+// GuardCodexTurnStateDoc removes foreign client_metadata turn-state tokens
+// directly on doc without materializing an intermediate byte slice.
+func GuardCodexTurnStateDoc(ctx context.Context, doc *ojson.Doc) {
+	if ctx == nil || doc == nil || doc.Len() == 0 {
+		return
+	}
+	identity, ok := ctx.Value(codexTurnStateContextKey{}).(codexTurnStateIdentity)
+	if !ok {
+		return
+	}
+	metadata := doc.Get("client_metadata")
+	if !metadata.IsObject() {
+		return
+	}
+	var toDelete []string
+	metadata.ForEach(func(key, value ojson.Result) bool {
+		if strings.EqualFold(key.Str, codexTurnStateHeader) && value.Type == ojson.String && codexTurnStates.foreign(identity, strings.TrimSpace(value.Str)) {
+			toDelete = append(toDelete, strings.Clone(key.Str))
+		}
+		return true
+	})
+	for _, key := range toDelete {
+		_ = doc.Delete("client_metadata." + key)
+	}
+}
+
 // CodexTurnStateCommitObserver is called only with the accepted downstream
 // headers/payload, after bootstrap retries and response interceptors. Reading a
 // discarded upstream attempt never establishes token ownership.

@@ -720,17 +720,17 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 					}
 					steerDoc := ojson.NewDoc(steerReq.Payload)
 					helps.StripCodexSessionInstructionMarker(steerDoc, opts.SourceFormat)
-					payload = steerDoc.Bytes()
 					if codexUseSIWCForRequest(ctx, auth, steerHeaders) {
-						payload = thinking.StripConfigurationUpdates(payload)
+						thinking.StripConfigurationUpdatesDoc(steerDoc)
 					}
 					if auth != nil && !codexAuthUsesAPIKey(auth) {
-						payload = helps.PrepareCodexRequestMetadata(payload)
+						helps.PrepareCodexRequestMetadataDoc(steerDoc)
 					}
-					payload = helps.GuardCodexTurnStateBody(streamCtx, payload)
-					payload = helps.NewPayloadFinalizer(e.cfg, "codex-websockets", thinking.ParseSuffix(req.Model).ModelName, "codex", "", payload, steerReq, steerOpts, auth)(payload)
-					payload, _ = ojson.SetBytes(payload, "type", "response.steer")
-					parent := ojson.GetBytes(payload, "previous_response_id").String()
+					helps.GuardCodexTurnStateDoc(streamCtx, steerDoc)
+					helps.NewPayloadFinalizer(e.cfg, "codex-websockets", thinking.ParseSuffix(req.Model).ModelName, "codex", "", steerReq.Payload, steerReq, steerOpts, auth).FinalizeDoc(steerDoc)
+					_ = steerDoc.Set("type", "response.steer")
+					parent := strings.Clone(steerDoc.Get("previous_response_id").String())
+					payload = steerDoc.Bytes()
 					if errMarker := helps.ValidateCodexSessionInstructionMarker(payload, opts.SourceFormat); errMarker != nil {
 						if !reject(errMarker.Error()) {
 							return

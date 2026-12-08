@@ -82,9 +82,18 @@ func newPayloadFinalizer(cfg *config.Config, executor, model, protocol, root str
 	requestPath := PayloadRequestPath(opts)
 	headers := opts.Headers.Clone()
 	var source []byte
-	if len(sourceModels) > 0 || payloadDefaultsMayMatch(cfg, model, requestedModel, protocol, opts.SourceFormat.String(), headers) ||
-		(cfg != nil && isCodexTargetExecutor(executor) && ResolveCodexDisableImageGenerationMode(cfg, auth) == config.DisableImageGenerationOff) {
+	var origToolsSnap originalToolsSnapshot
+	if len(sourceModels) > 0 || payloadDefaultsMayMatch(cfg, model, requestedModel, protocol, opts.SourceFormat.String(), headers) {
 		source = append([]byte(nil), original...)
+	} else if cfg != nil && len(original) > 0 && hasAnyPayloadRules(cfg.Payload) &&
+		isCodexTargetExecutor(executor) && ResolveCodexDisableImageGenerationMode(cfg, auth) == config.DisableImageGenerationOff {
+		toolsPath := buildPayloadPath(root, "tools")
+		origTools := ojson.GetBytesNoCopy(original, toolsPath)
+		origToolsSnap = originalToolsSnapshot{
+			present:            true,
+			hasImageGeneration: rawToolsContainImageGeneration(original, toolsPath),
+			hadEmptyToolsArray: origTools.Exists() && origTools.IsArray() && len(origTools.Array()) == 0,
+		}
 	}
 	var formatCallback func(string)
 	if opts.Metadata != nil {
@@ -96,7 +105,7 @@ func newPayloadFinalizer(cfg *config.Config, executor, model, protocol, root str
 			if v, ok := payloadDocProbes.LoadAndDelete(key); ok {
 				if probe, okProbe := v.(*payloadDocProbe); okProbe && probe != nil && probe.doc != nil {
 					probe.root = root
-					var hooks payloadRuleHooks
+					hooks := payloadRuleHooks{originalTools: origToolsSnap}
 					if probe.trackRules {
 						hooks.onOverride = func(overriddenPath string) {
 							probe.overriddenPaths = append(probe.overriddenPaths, overriddenPath)
@@ -114,7 +123,7 @@ func newPayloadFinalizer(cfg *config.Config, executor, model, protocol, root str
 			}
 		}
 		doc := ojson.NewDoc(body)
-		_, mutated := applyPayloadConfigWithTrackedPathsForExecutorAndAuthDoc(cfg, executor, model, protocol, opts.SourceFormat.String(), root, doc, source, requestedModel, requestPath, headers, auth, sourceModels)
+		_, mutated := applyPayloadConfigWithTrackedPathsForExecutorAndAuthDocWithHooks(cfg, executor, model, protocol, opts.SourceFormat.String(), root, doc, source, requestedModel, requestPath, headers, auth, sourceModels, payloadRuleHooks{originalTools: origToolsSnap})
 		out := body
 		if mutated {
 			out = doc.Bytes()

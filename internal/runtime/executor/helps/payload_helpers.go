@@ -210,10 +210,21 @@ func applyPayloadConfigWithTrackedPathsForExecutorDoc(cfg *config.Config, target
 	return applyPayloadConfigWithTrackedPathsForExecutorAndAuthDoc(cfg, targetExecutor, model, protocol, fromProtocol, root, doc, original, requestedModel, requestPath, headers, nil, nil, trackedPaths...)
 }
 
+type originalToolsSnapshot struct {
+	present            bool
+	hasImageGeneration bool
+	hadEmptyToolsArray bool
+}
+
 type payloadRuleHooks struct {
 	onOverride           func(string)
 	onFilter             func(string)
 	resolveCodexToolName func(string) string
+	originalTools        originalToolsSnapshot
+}
+
+func hasAnyPayloadRules(rules config.PayloadConfig) bool {
+	return len(rules.Default) != 0 || len(rules.DefaultRaw) != 0 || len(rules.Override) != 0 || len(rules.OverrideRaw) != 0 || len(rules.Replace) != 0 || len(rules.Filter) != 0
 }
 
 func applyPayloadConfigWithTrackedPathsForExecutorAndAuthDoc(cfg *config.Config, targetExecutor, model, protocol, fromProtocol, root string, doc *ojson.Doc, original []byte, requestedModel, requestPath string, headers http.Header, auth *cliproxyauth.Auth, sourceModelIDs []string, trackedPaths ...string) (map[string]bool, bool) {
@@ -234,7 +245,7 @@ func applyPayloadConfigWithTrackedPathsForExecutorAndAuthDocWithHooks(cfg *confi
 	modelPath := buildPayloadPath(root, "model")
 	if cfg != nil {
 		rules = cfg.Payload
-		hasPayloadRules = len(rules.Default) != 0 || len(rules.DefaultRaw) != 0 || len(rules.Override) != 0 || len(rules.OverrideRaw) != 0 || len(rules.Replace) != 0 || len(rules.Filter) != 0
+		hasPayloadRules = hasAnyPayloadRules(rules)
 		if hasPayloadRules {
 			candidates = payloadModelCandidates(model, requestedModel, sourceModelIDs...)
 		}
@@ -292,15 +303,25 @@ func applyPayloadConfigWithTrackedPathsForExecutorAndAuthDocWithHooks(cfg *confi
 		if len(candidates) > 0 {
 			toolsPath := buildPayloadPath(root, "tools")
 			toolChoicePath := buildPayloadPath(root, "tool_choice")
+			origPresent := len(original) > 0
+			origHasImageGen := false
+			originalHadEmptyTools := false
+			if origPresent {
+				origHasImageGen = rawToolsContainImageGeneration(original, toolsPath)
+				origTools := ojson.GetBytesNoCopy(original, toolsPath)
+				originalHadEmptyTools = origTools.Exists() && origTools.IsArray() && len(origTools.Array()) == 0
+			} else if hooks.originalTools.present {
+				origPresent = true
+				origHasImageGen = hooks.originalTools.hasImageGeneration
+				originalHadEmptyTools = hooks.originalTools.hadEmptyToolsArray
+			}
 			autoInjectedToolIdx := -1
 			if isCodexTargetExecutor(targetExecutor) &&
 				disableImageGenMode == config.DisableImageGenerationOff &&
-				len(original) > 0 &&
-				!rawToolsContainImageGeneration(original, toolsPath) {
+				origPresent &&
+				!origHasImageGen {
 				autoInjectedToolIdx = findLastImageGenerationToolIndexDoc(doc, toolsPath)
 			}
-			origTools := ojson.GetBytesNoCopy(original, toolsPath)
-			originalHadEmptyTools := len(original) > 0 && origTools.Exists() && origTools.IsArray() && len(origTools.Array()) == 0
 			userWroteToolChoice := false
 			var userWrittenPaths []string
 			noteRuleWrite := func(resolvedPath string) {

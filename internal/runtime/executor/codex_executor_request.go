@@ -316,6 +316,102 @@ func (e *CodexExecutor) cacheHelper(ctx context.Context, from sdktranslator.Form
 	return httpReq, body, identityState, nil
 }
 
+func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.Format, url string, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, userPayload []byte, doc *ojson.Doc, headerSets ...http.Header) (*http.Request, []byte, codexRequestIdentity, error) {
+	httpReq, body, identityState, err := e.prepareCachedRequestDoc(ctx, from, url, auth, req, userPayload, doc, headerSets...)
+	if err != nil {
+		return nil, nil, codexRequestIdentity{}, err
+	}
+	if err = e.setCodexRequestBody(httpReq, auth, body, headerSets...); err != nil {
+		return nil, nil, codexRequestIdentity{}, err
+	}
+	return httpReq, body, identityState, nil
+}
+
+func (e *CodexExecutor) prepareCachedRequestDoc(ctx context.Context, from sdktranslator.Format, url string, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, userPayload []byte, doc *ojson.Doc, headerSets ...http.Header) (*http.Request, []byte, codexRequestIdentity, error) {
+	if doc == nil {
+		doc = ojson.NewDoc(nil)
+	}
+	helps.ApplyCodexRequestLocationDoc(ctx, e.cfg, auth, doc)
+	var headers http.Header
+	if len(headerSets) > 0 {
+		headers = headerSets[0]
+	}
+	var cache helps.CodexCache
+	if sourceFormatEqual(from, sdktranslator.FormatClaude) {
+		modelName := strings.TrimSpace(doc.Get("model").String())
+		if modelName == "" {
+			modelName = thinking.ParseSuffix(req.Model).ModelName
+		}
+		cached, ok, errCache := helps.ClaudeCodePromptCache(ctx, modelName, req.Payload, headers)
+		if errCache != nil {
+			return nil, nil, codexRequestIdentity{}, errCache
+		}
+		if ok {
+			cache = cached
+		}
+	} else if sourceFormatEqual(from, sdktranslator.FormatOpenAIResponse) {
+		promptCacheKey := ojson.GetBytesNoCopy(req.Payload, "prompt_cache_key")
+		if promptCacheKey.Exists() {
+			cache.ID = strings.Clone(promptCacheKey.String())
+		}
+	} else if sourceFormatEqual(from, sdktranslator.FormatOpenAI) {
+		if promptCacheKey := ojson.GetBytesNoCopy(req.Payload, "prompt_cache_key"); promptCacheKey.Exists() {
+			cache.ID = strings.Clone(strings.TrimSpace(promptCacheKey.String()))
+		}
+		if cache.ID == "" {
+			cache.ID = helps.ProviderSessionUUID("codex", req.Metadata)
+		}
+		if cache.ID == "" {
+			if apiKey := strings.TrimSpace(helps.APIKeyFromContext(ctx)); apiKey != "" {
+				cache.ID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("cli-proxy-api:codex:prompt-cache:"+apiKey)).String()
+			}
+		}
+	}
+	if cache.ID == "" {
+		cache.ID = helps.ProviderSessionUUID("codex", req.Metadata)
+	}
+
+	if cache.ID != "" {
+		helps.SetStringIfDifferentDoc(doc, "prompt_cache_key", cache.ID)
+	}
+	helps.SanitizeCodexInputItemIDsDoc(doc)
+	accountIdentityState := applyCodexAccountIdentityDoc(ctx, auth, doc)
+	identityState := codexRequestIdentity{
+		canonicalMetadata: auth != nil && !codexAuthUsesAPIKey(auth),
+		accountIdentity:   accountIdentityState,
+	}
+	identityState.convergence = applyCodexIdentityConvergenceDoc(e.cfg, auth, userPayload, doc, headers, accountIdentityState.enabled)
+	if identityState.accountIdentity.promptCacheKeyWasRemapped {
+		cache.ID = identityState.accountIdentity.promptCacheKey
+	}
+	if identityState.convergence.promptCacheKeyWasConverged {
+		cache.ID = identityState.convergence.sessionID
+	}
+	if auth != nil && !codexAuthUsesAPIKey(auth) {
+		helps.PrepareCodexRequestMetadataDoc(doc)
+	}
+	helps.GuardCodexTurnStateDoc(ctx, doc)
+	helps.FinalizePayloadDoc(ctx, doc)
+	rawJSON := doc.Bytes()
+	if errMarker := helps.ValidateCodexSessionInstructionMarker(rawJSON, from); errMarker != nil {
+		return nil, nil, codexRequestIdentity{}, errMarker
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
+	if err != nil {
+		return nil, nil, codexRequestIdentity{}, err
+	}
+	if cache.ID != "" {
+		sessionID := cache.ID
+		if codexUseSIWCForRequest(ctx, auth, headers) && accountIdentityState.promptCacheKeyWasRemapped {
+			// SIWC copies this header into X-Client-Request-Id before the
+			// account header mapping, so both must start from the original ID.
+			sessionID = accountIdentityState.originalPromptCacheKey
+		}
+		httpReq.Header.Set("Session-Id", sessionID)
+	}
+	return httpReq, rawJSON, identityState, nil
+}
+
 func (e *CodexExecutor) prepareCachedRequest(ctx context.Context, from sdktranslator.Format, url string, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, userPayload []byte, rawJSON []byte, headerSets ...http.Header) (*http.Request, []byte, codexRequestIdentity, error) {
 	rawJSON = helps.ApplyCodexRequestLocation(ctx, e.cfg, auth, rawJSON)
 	var headers http.Header
@@ -1058,6 +1154,40 @@ func applyCodexSIWCRequestBodyRulesDoc(doc *ojson.Doc, hasExplicitInstructions b
 	return changed
 }
 
+func applyCodexSIWCWebsocketBodyRulesDoc(doc *ojson.Doc, hasExplicitInstructions bool, opts ...cliproxyexecutor.Options) bool {
+	if doc == nil {
+		return false
+	}
+	changed := helps.SetBoolIfDifferentDoc(doc, "store", false)
+	if doc.Get("stream").Exists() && doc.Delete("stream") == nil {
+		changed = true
+	}
+	if doc.Get("background").Exists() && doc.Delete("background") == nil {
+		changed = true
+	}
+	if stripCodexSIWCUnsupportedFieldsDoc(doc, hasExplicitInstructions, opts...) {
+		changed = true
+	}
+	return changed
+}
+
+func applyCodexSIWCCompactBodyRulesDoc(doc *ojson.Doc, hasExplicitInstructions bool, opts ...cliproxyexecutor.Options) bool {
+	if doc == nil {
+		return false
+	}
+	changed := false
+	if doc.Get("stream").Exists() && doc.Delete("stream") == nil {
+		changed = true
+	}
+	if doc.Get("store").Exists() && doc.Delete("store") == nil {
+		changed = true
+	}
+	if stripCodexSIWCUnsupportedFieldsDoc(doc, hasExplicitInstructions, opts...) {
+		changed = true
+	}
+	return changed
+}
+
 func stripCodexSIWCUnsupportedFieldsDoc(doc *ojson.Doc, hasExplicitInstructions bool, opts ...cliproxyexecutor.Options) bool {
 	if doc == nil {
 		return false
@@ -1070,7 +1200,6 @@ func stripCodexSIWCUnsupportedFieldsDoc(doc *ojson.Doc, hasExplicitInstructions 
 	thinking.CollapseConfigurationUpdatesDoc(doc, len(opts) > 0 && opts[0].KeepTopLevelEffort)
 	_ = doc.Delete("prompt_cache_retention")
 	_ = doc.Delete("prompt_cache_options")
-	_ = doc.Delete("max_output_tokens")
 	_ = doc.Delete("max_completion_tokens")
 	_ = doc.Delete("temperature")
 	if !hasExplicitInstructions {
