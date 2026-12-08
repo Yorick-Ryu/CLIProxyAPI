@@ -1729,6 +1729,7 @@ func (e *AntigravityExecutor) applyAntigravityUpstreamError(
 ) error {
 	logAntigravityUpstreamDiagnostics(auth, statusCode, headers, body)
 	if statusCode == http.StatusTooManyRequests {
+		logging.DeferredAPICaptureFromContext(ctx).MarkUpstreamRateLimited()
 		if _, _, requestTerminal := helps.ParseAntigravityPolicyError(body); !requestTerminal {
 			if err429 := e.applyAntigravity429State(ctx, auth, upstreamModel, useCredits, headers, body); err429 != nil {
 				return err429

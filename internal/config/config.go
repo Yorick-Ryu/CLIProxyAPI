@@ -98,6 +98,9 @@ type Config struct {
 	// When exceeded, the oldest error log files are deleted. Default is 10. Set to 0 to disable cleanup.
 	ErrorLogsMaxFiles int `yaml:"error-logs-max-files" json:"error-logs-max-files"`
 
+	// UpstreamOnly429ErrorLogs keeps detailed 429 error logs only when an upstream returned a rate-limit response.
+	UpstreamOnly429ErrorLogs bool `yaml:"upstream-only-429-error-logs" json:"upstream-only-429-error-logs"`
+
 	// UsageStatisticsEnabled toggles in-memory usage aggregation; when false, usage data is discarded.
 	UsageStatisticsEnabled bool `yaml:"usage-statistics-enabled" json:"usage-statistics-enabled"`
 

@@ -128,6 +128,16 @@ func TestV8ShutdownTimeoutParse(t *testing.T) {
 	}
 }
 
+func TestV8UpstreamOnly429ErrorLogs(t *testing.T) {
+	cfg, err := ParseConfigBytes([]byte("observability:\n  logs:\n    upstream-only-429-error-logs: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.UpstreamOnly429ErrorLogs {
+		t.Fatal("observability.logs.upstream-only-429-error-logs was not loaded")
+	}
+}
+
 func TestV8PresencePrecedenceAndCleanup(t *testing.T) {
 	for _, tc := range []struct {
 		name, raw string

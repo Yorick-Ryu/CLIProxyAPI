@@ -186,6 +186,70 @@ func TestLocalDiagnosticsDoNotChangeRecoveredRequestStatus(t *testing.T) {
 	}
 }
 
+func TestUpstreamOnly429ErrorLogs(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		enabled        bool
+		status         int
+		upstreamStatus int
+		inBand429      bool
+		wantLog        bool
+	}{
+		{name: "local 429", enabled: true, status: http.StatusTooManyRequests},
+		{name: "local 429 after upstream 200", enabled: true, status: http.StatusTooManyRequests, upstreamStatus: http.StatusOK},
+		{name: "upstream HTTP 429", enabled: true, status: http.StatusTooManyRequests, upstreamStatus: http.StatusTooManyRequests, wantLog: true},
+		{name: "upstream in-band 429", enabled: true, status: http.StatusTooManyRequests, upstreamStatus: http.StatusOK, inBand429: true, wantLog: true},
+		{name: "recovered 429", enabled: true, status: http.StatusOK, upstreamStatus: http.StatusTooManyRequests},
+		{name: "local 500", enabled: true, status: http.StatusInternalServerError, wantLog: true},
+		{name: "policy disabled", status: http.StatusTooManyRequests, wantLog: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logsDir := t.TempDir()
+			logger := logging.NewFileRequestLogger(false, logsDir, "", 10)
+			logger.SetUpstreamOnly429ErrorLogs(tc.enabled)
+			cfg := &config.Config{}
+			router := gin.New()
+			router.Use(RequestLoggingMiddleware(logger))
+			router.POST("/v1/responses", func(c *gin.Context) {
+				ctx := c.Request.Context()
+				if tc.upstreamStatus != 0 {
+					helps.RecordAPIRequest(ctx, cfg, helps.UpstreamRequestLog{
+						Method: http.MethodPost,
+						Body:   []byte(`{"model":"test-upstream"}`),
+					})
+					helps.RecordAPIResponseMetadata(ctx, cfg, tc.upstreamStatus, nil)
+					helps.AppendAPIResponseChunk(ctx, cfg, []byte(`{"marker":"upstream-response"}`))
+				}
+				if tc.inBand429 {
+					logging.DeferredAPICaptureFromContext(ctx).MarkUpstreamRateLimited()
+				}
+				c.String(tc.status, "client response")
+			})
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/responses", nil))
+			if recorder.Code != tc.status || recorder.Body.String() != "client response" {
+				t.Fatalf("client response changed: %d %q", recorder.Code, recorder.Body.String())
+			}
+			paths, errGlob := filepath.Glob(filepath.Join(logsDir, "error-*.log"))
+			if errGlob != nil {
+				t.Fatal(errGlob)
+			}
+			if len(paths) > 1 || (len(paths) == 1) != tc.wantLog {
+				t.Fatalf("detailed logs = %v, want log %t", paths, tc.wantLog)
+			}
+			if tc.wantLog && tc.upstreamStatus != 0 {
+				data, errRead := os.ReadFile(paths[0])
+				if errRead != nil {
+					t.Fatal(errRead)
+				}
+				if !bytes.Contains(data, []byte(`{"model":"test-upstream"}`)) || !bytes.Contains(data, []byte(`{"marker":"upstream-response"}`)) {
+					t.Fatal("the detailed log lost the upstream request or response")
+				}
+			}
+		})
+	}
+}
+
 func TestHandlerFallbackDoesNotPolluteExecutorCapture(t *testing.T) {
 	cfg := &config.Config{SDKConfig: config.SDKConfig{RequestLog: true}}
 	baseHandler := handlers.NewBaseAPIHandlers(&cfg.SDKConfig, nil)

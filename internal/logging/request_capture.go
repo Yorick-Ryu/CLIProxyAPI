@@ -173,6 +173,7 @@ type DeferredAPICapture struct {
 	responseBytes        int
 	diagnostics          []string
 	diagnosticsTruncated bool
+	upstreamRateLimited  bool
 	closed               bool
 }
 
@@ -360,6 +361,9 @@ func (c *DeferredAPICapture) RecordResponseMetadata(status int, headers http.Hea
 	if c.closed {
 		return
 	}
+	if status == http.StatusTooManyRequests {
+		c.upstreamRateLimited = true
+	}
 	attempt := c.latestAttemptLocked()
 	if attempt == nil {
 		return
@@ -378,6 +382,28 @@ func (c *DeferredAPICapture) RecordResponseMetadata(status int, headers http.Hea
 			c.responseBytes += used
 		}
 	}
+}
+
+// MarkUpstreamRateLimited records a provider's in-band 429 even when the HTTP stream returned 200.
+func (c *DeferredAPICapture) MarkUpstreamRateLimited() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.closed {
+		c.upstreamRateLimited = true
+	}
+}
+
+// HasUpstreamRateLimit reports whether the request received an upstream 429.
+func (c *DeferredAPICapture) HasUpstreamRateLimit() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.upstreamRateLimited
 }
 
 // RecordResponseError marks the latest attempt as failed and retains bounded local

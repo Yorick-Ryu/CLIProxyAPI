@@ -67,6 +67,9 @@ func RequestLoggingMiddleware(logger logging.RequestLogger) gin.HandlerFunc {
 		wrapper.ginContext = c
 		if !loggerEnabled {
 			wrapper.logOnErrorOnly = true
+			if policy, ok := logger.(interface{ UpstreamOnly429ErrorLogs() bool }); ok {
+				wrapper.upstreamOnly429 = policy.UpstreamOnly429ErrorLogs()
+			}
 			deferredAPICapture := logging.NewDeferredAPICapture()
 			wrapper.deferredAPICapture = deferredAPICapture
 			c.Request = c.Request.WithContext(logging.WithDeferredAPICapture(c.Request.Context(), deferredAPICapture))

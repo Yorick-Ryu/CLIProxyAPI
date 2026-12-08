@@ -105,6 +105,11 @@ func (s *Server) UpdateClientsContext(ctx context.Context, cfg *config.Config) b
 			setter.SetErrorLogsMaxFiles(cfg.ErrorLogsMaxFiles)
 		}
 	}
+	if oldCfg == nil || oldCfg.UpstreamOnly429ErrorLogs != cfg.UpstreamOnly429ErrorLogs {
+		if setter, ok := s.requestLogger.(interface{ SetUpstreamOnly429ErrorLogs(bool) }); ok {
+			setter.SetUpstreamOnly429ErrorLogs(cfg.UpstreamOnly429ErrorLogs)
+		}
+	}
 
 	if oldCfg == nil || oldCfg.DisableCooling != cfg.DisableCooling {
 		auth.SetQuotaCooldownDisabled(cfg.DisableCooling)
