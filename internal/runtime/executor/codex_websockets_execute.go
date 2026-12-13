@@ -173,7 +173,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	if errFinal := sessionInstructions.CheckFinal(upstreamBody); errFinal != nil {
 		return resp, errFinal
 	}
-	reporter.SetTranslatedReasoningEffort(clientBody, to.String())
+	reporter.SetCodexWebsocketMetadata(clientBody)
 	upstreamModel := strings.Clone(strings.TrimSpace(ojson.GetBytesNoCopy(upstreamBody, "model").String()))
 	if upstreamModel != "" && upstreamModel != baseModel {
 		reporter.SetUpstreamModel(upstreamModel)
@@ -283,6 +283,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	}
 	restoreMultiAgentV2 := !multiAgentV2Conflict && (optimizeMultiAgentV2 || sess.isMultiAgentV2Optimized(conn))
 
+	effortUpdate := sess.inheritEffort(reporter, clientBody)
 	sessionReceipt := sess.sessionInstructions.Sent(conn, sessionInstructions)
 	cliproxyexecutor.MarkUpstreamAttempt(ctx)
 	if errSend := writeCodexWebsocketMessage(e.cfg, sess, conn, closer, wsReqBody); errSend != nil {
@@ -314,6 +315,8 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 				previousConn, previousReadCh := conn, readCh
 				conn = connRetry
 				closer = closerRetry
+				reporter.SetCodexWebsocketMetadata(clientBody)
+				effortUpdate = sess.inheritEffort(reporter, clientBody)
 				if errBind := sess.bindExecutionLifecycle(opts, conn, closer, req.Model); errBind != nil {
 					clearRetryActiveState(sess, previousConn, previousReadCh)
 					unlockSession()
@@ -446,6 +449,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 				reporter.PublishFailure(ctx, streamErr)
 				return resp, streamErr
 			}
+			sess.rememberEffort(payload, effortUpdate)
 			payload = patchCodexCompletedOutput(payload, outputItemsByIndex, outputItemsFallback)
 			if eventType != "response.incomplete" {
 				cacheCodexReasoningReplayFromCompleted(replayScope, payload)
