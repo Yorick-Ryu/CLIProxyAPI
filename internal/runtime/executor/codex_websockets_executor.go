@@ -37,11 +37,11 @@ func NewCodexWebsocketsExecutor(cfg *config.Config) *CodexWebsocketsExecutor {
 	}
 }
 
-// CodexAutoExecutor routes Codex requests to the websocket transport only when:
-//  1. The downstream transport is websocket, and
-//  2. The selected auth enables websockets.
+// CodexAutoExecutor routes Codex requests to the websocket transport when:
+//  1. The downstream transport is websocket and the selected auth enables websockets, or
+//  2. The downstream transport is non-websocket (HTTP) and the selected auth enables http_to_websockets.
 //
-// For non-websocket downstream requests, it always uses the legacy HTTP implementation.
+// Otherwise, it uses the HTTP CodexExecutor implementation.
 type CodexAutoExecutor struct {
 	httpExec *CodexExecutor
 	wsExec   *CodexWebsocketsExecutor
@@ -79,7 +79,7 @@ func (e *CodexAutoExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth
 	if e == nil || e.httpExec == nil || e.wsExec == nil {
 		return cliproxyexecutor.Response{}, fmt.Errorf("codex auto executor: executor is nil")
 	}
-	if cliproxyexecutor.DownstreamWebsocket(ctx) && auth.WebsocketsEnabled(e.httpExec.cfg.CodexWebsocketsDefault()) {
+	if codexShouldUseWebsockets(ctx, auth, opts, e.httpExec.cfg.CodexWebsocketsDefault()) {
 		return e.wsExec.Execute(ctx, auth, req, opts)
 	}
 	if cliproxyexecutor.RequiredUpstreamWebsocket(ctx) {
@@ -92,7 +92,7 @@ func (e *CodexAutoExecutor) ExecuteStream(ctx context.Context, auth *cliproxyaut
 	if e == nil || e.httpExec == nil || e.wsExec == nil {
 		return nil, fmt.Errorf("codex auto executor: executor is nil")
 	}
-	if cliproxyexecutor.DownstreamWebsocket(ctx) && auth.WebsocketsEnabled(e.httpExec.cfg.CodexWebsocketsDefault()) {
+	if codexShouldUseWebsockets(ctx, auth, opts, e.httpExec.cfg.CodexWebsocketsDefault()) {
 		return e.wsExec.ExecuteStream(ctx, auth, req, opts)
 	}
 	if cliproxyexecutor.RequiredUpstreamWebsocket(ctx) {
@@ -141,6 +141,60 @@ func (e *CodexAutoExecutor) UpstreamDisconnectChan(sessionID string) <-chan erro
 		return nil
 	}
 	return e.wsExec.UpstreamDisconnectChan(sessionID)
+}
+
+func codexShouldUseWebsockets(ctx context.Context, auth *cliproxyauth.Auth, opts cliproxyexecutor.Options, defaultEnabled bool) bool {
+	if isCodexOpenAIImageRequest(opts) {
+		return false
+	}
+	if cliproxyexecutor.DownstreamWebsocket(ctx) {
+		return auth.WebsocketsEnabled(defaultEnabled)
+	}
+	return codexHTTPToWebsocketsEnabled(auth)
+}
+
+func codexHTTPToWebsocketsEnabled(auth *cliproxyauth.Auth) bool {
+	return codexAuthBoolFlag(auth, cliproxyauth.AttributeHTTPToWebsockets)
+}
+
+func codexAuthBoolFlag(auth *cliproxyauth.Auth, key string) bool {
+	enabled, _ := auth.BoolOption(key)
+	return enabled
+}
+
+func shouldFallbackCodexHTTPOnDialFailure(respHS *http.Response) bool {
+	if respHS == nil {
+		return false
+	}
+	switch respHS.StatusCode {
+	case http.StatusUpgradeRequired,
+		http.StatusNotFound,
+		http.StatusMethodNotAllowed,
+		http.StatusNotImplemented,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
+func stripWebsocketUpgradeResponseHeaders(headers http.Header) {
+	if headers == nil {
+		return
+	}
+	for _, value := range headers.Values("Connection") {
+		for name := range strings.SplitSeq(value, ",") {
+			headers.Del(strings.TrimSpace(name))
+		}
+	}
+	headers.Del("Upgrade")
+	headers.Del("Connection")
+	for key := range headers {
+		if strings.HasPrefix(strings.ToLower(key), "sec-websocket-") {
+			headers.Del(key)
+		}
+	}
 }
 
 // SupportsApplyPatch requires both selectable transports to support the tool.

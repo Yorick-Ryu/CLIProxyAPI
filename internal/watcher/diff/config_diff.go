@@ -506,6 +506,9 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 				changes = append(changes, fmt.Sprintf("codex[%d].prefix: %s -> %s", i, strings.TrimSpace(o.Prefix), strings.TrimSpace(n.Prefix)))
 			}
 			changes = appendOptionalBoolChange(changes, fmt.Sprintf("codex[%d].websockets", i), o.Websockets, n.Websockets)
+			if o.HTTPToWebsockets != n.HTTPToWebsockets {
+				changes = append(changes, fmt.Sprintf("codex[%d].http-to-websockets: %t -> %t", i, o.HTTPToWebsockets, n.HTTPToWebsockets))
+			}
 			if o.AlphaSearch != n.AlphaSearch {
 				changes = append(changes, fmt.Sprintf("codex[%d].alpha-search: %t -> %t", i, o.AlphaSearch, n.AlphaSearch))
 			}
