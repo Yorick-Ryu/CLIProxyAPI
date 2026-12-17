@@ -50,7 +50,7 @@ func TestLunaHeaderOverridesDoNotReturnAfterCatalogRefresh(t *testing.T) {
 			t.Fatal("unrelated model override changed")
 		}
 	}
-	if err := loadModelsFromBytes(raw, "fixture"); err != nil {
+	if _, err := publishCatalogBytes(raw); err != nil {
 		t.Fatal(err)
 	}
 	verify()
