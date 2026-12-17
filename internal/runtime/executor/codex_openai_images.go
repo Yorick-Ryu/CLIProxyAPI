@@ -122,7 +122,7 @@ func (e *CodexExecutor) executeOpenAIImage(ctx context.Context, auth *cliproxyau
 	payloadOpts := opts
 	payloadOpts.SourceFormat = sdktranslator.FromString(codexOpenAIImageSourceFormat)
 	ctx = helps.WithPayloadFinalizer(ctx, helps.NewPayloadFinalizer(e.cfg, e.Identifier(), mainModel, "codex", "", prepared.Body, req, payloadOpts, auth))
-	httpReq, body, identityState, errCache := e.cacheHelperDoc(ctx, sdktranslator.FromString(codexOpenAIImageSourceFormat), url, auth, req, req.Payload, ojson.NewDoc(body), opts.Headers)
+	httpReq, body, identityState, errCache := e.prepareCachedRequestDoc(ctx, sdktranslator.FromString(codexOpenAIImageSourceFormat), url, auth, req, req.Payload, ojson.NewDoc(body), opts.Headers)
 	if errCache != nil {
 		return resp, errCache
 	}
@@ -130,6 +130,9 @@ func (e *CodexExecutor) executeOpenAIImage(ctx context.Context, auth *cliproxyau
 	applyCodexHeaders(httpReq, auth, apiKey, true, e.cfg, opts.Headers)
 	applyCodexRequestIdentityHeaders(httpReq.Header, &identityState)
 	applyModelHeaderOverrides(httpReq.Header, mainModel)
+	if errBody := e.setCodexRequestBody(httpReq, auth, body, opts.Headers); errBody != nil {
+		return resp, errBody
+	}
 	recordCodexOpenAIImageRequest(ctx, e.cfg, e.Identifier(), auth, url, httpReq.Header.Clone(), body)
 
 	httpClient := helps.NewCodexImageHTTPClient(ctx, e.cfg, auth, !codexUseSIWCForRequest(ctx, auth, opts.Headers) && !codexAuthUsesAPIKey(auth))
@@ -232,7 +235,7 @@ func (e *CodexExecutor) executeOpenAIImageStream(ctx context.Context, auth *clip
 	payloadOpts := opts
 	payloadOpts.SourceFormat = sdktranslator.FromString(codexOpenAIImageSourceFormat)
 	ctx = helps.WithPayloadFinalizer(ctx, helps.NewPayloadFinalizer(e.cfg, e.Identifier(), mainModel, "codex", "", prepared.Body, req, payloadOpts, auth))
-	httpReq, body, identityState, errCache := e.cacheHelperDoc(ctx, sdktranslator.FromString(codexOpenAIImageSourceFormat), url, auth, req, req.Payload, ojson.NewDoc(body), opts.Headers)
+	httpReq, body, identityState, errCache := e.prepareCachedRequestDoc(ctx, sdktranslator.FromString(codexOpenAIImageSourceFormat), url, auth, req, req.Payload, ojson.NewDoc(body), opts.Headers)
 	if errCache != nil {
 		return nil, errCache
 	}
@@ -240,6 +243,9 @@ func (e *CodexExecutor) executeOpenAIImageStream(ctx context.Context, auth *clip
 	applyCodexHeaders(httpReq, auth, apiKey, true, e.cfg, opts.Headers)
 	applyCodexRequestIdentityHeaders(httpReq.Header, &identityState)
 	applyModelHeaderOverrides(httpReq.Header, mainModel)
+	if errBody := e.setCodexRequestBody(httpReq, auth, body, opts.Headers); errBody != nil {
+		return nil, errBody
+	}
 	recordCodexOpenAIImageRequest(ctx, e.cfg, e.Identifier(), auth, url, httpReq.Header.Clone(), body)
 
 	httpClient := helps.NewCodexImageHTTPClient(ctx, e.cfg, auth, !codexUseSIWCForRequest(ctx, auth, opts.Headers) && !codexAuthUsesAPIKey(auth))
@@ -376,15 +382,15 @@ func (e *CodexExecutor) executeDirectOpenAIImage(ctx context.Context, auth *clip
 	if errPrepare != nil {
 		return resp, errPrepare
 	}
-	if errPrepare = e.setCodexRequestBody(httpReq, auth, body, opts.Headers); errPrepare != nil {
-		return resp, errPrepare
-	}
 	applyCodexDirectImageHeaders(httpReq, auth, apiKey, false, e.cfg, opts.Headers)
 	applyCodexRequestIdentityHeaders(httpReq.Header, &identityState)
 	applyCodexImageCompatibilityHeaders(httpReq, auth, e.cfg, &identityState, opts.Headers)
 	applyModelHeaderOverrides(httpReq.Header, model)
 	if contentType != "" {
 		httpReq.Header.Set("Content-Type", contentType)
+	}
+	if errBody := e.setCodexRequestBody(httpReq, auth, body, opts.Headers); errBody != nil {
+		return resp, errBody
 	}
 	recordCodexOpenAIImageRequest(ctx, e.cfg, e.Identifier(), auth, url, httpReq.Header.Clone(), body)
 
@@ -446,15 +452,15 @@ func (e *CodexExecutor) executeDirectOpenAIImageStream(ctx context.Context, auth
 	if errPrepare != nil {
 		return nil, errPrepare
 	}
-	if errPrepare = e.setCodexRequestBody(httpReq, auth, body, opts.Headers); errPrepare != nil {
-		return nil, errPrepare
-	}
 	applyCodexDirectImageHeaders(httpReq, auth, apiKey, true, e.cfg, opts.Headers)
 	applyCodexRequestIdentityHeaders(httpReq.Header, &identityState)
 	applyCodexImageCompatibilityHeaders(httpReq, auth, e.cfg, &identityState, opts.Headers)
 	applyModelHeaderOverrides(httpReq.Header, model)
 	if contentType != "" {
 		httpReq.Header.Set("Content-Type", contentType)
+	}
+	if errBody := e.setCodexRequestBody(httpReq, auth, body, opts.Headers); errBody != nil {
+		return nil, errBody
 	}
 	recordCodexOpenAIImageRequest(ctx, e.cfg, e.Identifier(), auth, url, httpReq.Header.Clone(), body)
 

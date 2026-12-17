@@ -177,6 +177,7 @@ func (e *CodexExecutor) PrepareRequest(req *http.Request, auth *cliproxyauth.Aut
 	} else {
 		util.ApplyCustomHeadersFromAttrs(req, attrs)
 	}
+	helps.AlignCodexContentEncoding(req)
 	return nil
 }
 
@@ -316,17 +317,6 @@ type codexRequestIdentity struct {
 
 func (e *CodexExecutor) cacheHelper(ctx context.Context, from sdktranslator.Format, url string, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, userPayload []byte, rawJSON []byte, headerSets ...http.Header) (*http.Request, []byte, codexRequestIdentity, error) {
 	httpReq, body, identityState, err := e.prepareCachedRequest(ctx, from, url, auth, req, userPayload, rawJSON, headerSets...)
-	if err != nil {
-		return nil, nil, codexRequestIdentity{}, err
-	}
-	if err = e.setCodexRequestBody(httpReq, auth, body, headerSets...); err != nil {
-		return nil, nil, codexRequestIdentity{}, err
-	}
-	return httpReq, body, identityState, nil
-}
-
-func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.Format, url string, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, userPayload []byte, doc *ojson.Doc, headerSets ...http.Header) (*http.Request, []byte, codexRequestIdentity, error) {
-	httpReq, body, identityState, err := e.prepareCachedRequestDoc(ctx, from, url, auth, req, userPayload, doc, headerSets...)
 	if err != nil {
 		return nil, nil, codexRequestIdentity{}, err
 	}
@@ -525,6 +515,7 @@ func (e *CodexExecutor) prepareCachedRequest(ctx context.Context, from sdktransl
 	return httpReq, rawJSON, identityState, nil
 }
 
+// Set the wire body after request header overrides so its encoding is authoritative.
 func (e *CodexExecutor) setCodexRequestBody(httpReq *http.Request, auth *cliproxyauth.Auth, body []byte, clientHeaders ...http.Header) error {
 	wireBody := body
 	compressed := codexRequestCompressionEnabled(e.cfg, auth, httpReq, len(body), clientHeaders...)

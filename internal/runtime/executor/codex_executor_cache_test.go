@@ -3,6 +3,8 @@ package executor
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +20,64 @@ import (
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
+
+func TestCodexResponsesContentEncodingMatchesBody(t *testing.T) {
+	decoder, err := zstd.NewReader(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer decoder.Close()
+
+	for _, compressed := range []bool{false, true} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("compressed=%t/stream=%t", compressed, stream), func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					body, errRead := io.ReadAll(r.Body)
+					if errRead != nil {
+						t.Error(errRead)
+					}
+					var wantEncoding string
+					if compressed {
+						wantEncoding = "zstd"
+						var errDecode error
+						body, errDecode = decoder.DecodeAll(body, nil)
+						if errDecode != nil {
+							t.Error(errDecode)
+						}
+					}
+					if got := r.Header.Get("Content-Encoding"); got != wantEncoding {
+						t.Errorf("Content-Encoding = %q, want %q", got, wantEncoding)
+					}
+					if !json.Valid(body) {
+						t.Error("upstream request body does not decode to JSON")
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, "data: "+codexCompletedEventBody+"\n\n")
+				}))
+				defer server.Close()
+
+				auth := codexOAuthTestAuth(server.URL)
+				auth.Attributes["header:Content-Encoding"] = "gzip"
+				cfg := &config.Config{}
+				cfg.Codex.RequestCompression.Enabled = compressed
+				executor := NewCodexExecutor(cfg)
+				req, opts := codexTestRequest()
+				opts.Stream = stream
+				if stream {
+					result, err := executor.ExecuteStream(t.Context(), auth, req, opts)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := drainChunks(result); err != nil {
+						t.Fatal(err)
+					}
+				} else if _, err := executor.Execute(t.Context(), auth, req, opts); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	}
+}
 
 func TestCodexExecutorCacheHelper_RequestCompression(t *testing.T) {
 	rawJSON := []byte(`{"model":"gpt-5-codex","input":"` + string(bytes.Repeat([]byte("compressible prompt "), 128)) + `"}`)

@@ -99,6 +99,7 @@ func TestCodexDirectImageCompressionAfterPayloadConfig(t *testing.T) {
 						},
 					}
 					auth := &cliproxyauth.Auth{ID: "image-compression", Provider: "codex", Attributes: map[string]string{"base_url": server.URL}}
+					auth.Attributes["header:Content-Encoding"] = "gzip"
 					if test.apiKey {
 						auth.Attributes["api_key"] = "test-key"
 					}

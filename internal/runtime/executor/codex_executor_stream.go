@@ -128,7 +128,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		return nil, errSession
 	}
 	url := strings.TrimSuffix(baseURL, "/") + "/responses"
-	httpReq, upstreamBody, identityState, err := e.cacheHelperDoc(ctx, from, url, auth, req, originalPayloadSource, doc, opts.Headers)
+	httpReq, upstreamBody, identityState, err := e.prepareCachedRequestDoc(ctx, from, url, auth, req, originalPayloadSource, doc, opts.Headers)
 	if err != nil {
 		return nil, err
 	}
@@ -144,6 +144,9 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	applyCodexRoutingHint(ctx, httpReq.Header, auth, upstreamModel, upstreamBody, opts.Headers)
 	applyModelHeaderOverrides(httpReq.Header, upstreamModel)
 	applyCodexRequestIdentityHeaders(httpReq.Header, &identityState)
+	if errBody := e.setCodexRequestBody(httpReq, auth, upstreamBody, opts.Headers); errBody != nil {
+		return nil, errBody
+	}
 	if errValidate := helps.ValidateCodexHostedImageGenerationDoc(doc, httpReq.Header, e.cfg, !useSIWC && !codexAuthUsesAPIKey(auth)); errValidate != nil {
 		return nil, errValidate
 	}

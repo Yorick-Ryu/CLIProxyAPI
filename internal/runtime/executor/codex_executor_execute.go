@@ -257,7 +257,7 @@ func (e *CodexExecutor) executeTurn(ctx context.Context, auth *cliproxyauth.Auth
 		return resp, errSession
 	}
 	url := strings.TrimSuffix(baseURL, "/") + "/responses"
-	httpReq, upstreamBody, identityState, err := e.cacheHelperDoc(ctx, from, url, auth, req, originalPayloadSource, doc, opts.Headers)
+	httpReq, upstreamBody, identityState, err := e.prepareCachedRequestDoc(ctx, from, url, auth, req, originalPayloadSource, doc, opts.Headers)
 	if err != nil {
 		return resp, err
 	}
@@ -273,6 +273,9 @@ func (e *CodexExecutor) executeTurn(ctx context.Context, auth *cliproxyauth.Auth
 	applyCodexRoutingHint(ctx, httpReq.Header, auth, upstreamModel, upstreamBody, opts.Headers)
 	applyModelHeaderOverrides(httpReq.Header, upstreamModel)
 	applyCodexRequestIdentityHeaders(httpReq.Header, &identityState)
+	if errBody := e.setCodexRequestBody(httpReq, auth, upstreamBody, opts.Headers); errBody != nil {
+		return resp, errBody
+	}
 	if errValidate := helps.ValidateCodexHostedImageGenerationDoc(doc, httpReq.Header, e.cfg, !useSIWC && !codexAuthUsesAPIKey(auth)); errValidate != nil {
 		return resp, errValidate
 	}
@@ -578,7 +581,7 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 
 	helps.StripCodexSessionInstructionMarker(doc, from)
 	url := strings.TrimSuffix(baseURL, "/") + "/responses/compact"
-	httpReq, upstreamBody, identityState, err := e.cacheHelperDoc(ctx, from, url, auth, req, originalPayloadSource, doc, opts.Headers)
+	httpReq, upstreamBody, identityState, err := e.prepareCachedRequestDoc(ctx, from, url, auth, req, originalPayloadSource, doc, opts.Headers)
 	if err != nil {
 		return resp, err
 	}
@@ -587,6 +590,9 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 	applyCodexRoutingHint(ctx, httpReq.Header, auth, baseModel, upstreamBody, opts.Headers)
 	applyModelHeaderOverrides(httpReq.Header, baseModel)
 	applyCodexRequestIdentityHeaders(httpReq.Header, &identityState)
+	if errBody := e.setCodexRequestBody(httpReq, auth, upstreamBody, opts.Headers); errBody != nil {
+		return resp, errBody
+	}
 	var authID, authLabel, authType, authValue string
 	if auth != nil {
 		authID = auth.ID

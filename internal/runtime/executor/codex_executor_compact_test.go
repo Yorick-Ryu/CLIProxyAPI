@@ -116,7 +116,8 @@ func TestCodexExecutorCompactUseSIWCAppliesSIWCRulesBeforePayloadFinalizer(t *te
 		ID:       "codex-siwc-compact",
 		Provider: "codex",
 		Attributes: map[string]string{
-			"base_url": server.URL + "/v1",
+			"base_url":                server.URL + "/v1",
+			"header:Content-Encoding": "gzip",
 		},
 		Metadata: map[string]any{
 			"type":         "codex",
@@ -146,6 +147,9 @@ func TestCodexExecutorCompactUseSIWCAppliesSIWCRulesBeforePayloadFinalizer(t *te
 	}
 	if gotHeaders.Get("Authorization") != "Bearer siwc-compact-tok" {
 		t.Fatalf("Authorization = %q, want Bearer siwc-compact-tok", gotHeaders.Get("Authorization"))
+	}
+	if encoding := gotHeaders.Get("Content-Encoding"); encoding != "" {
+		t.Errorf("Content-Encoding = %q for a plain JSON compact request", encoding)
 	}
 	if gotHeaders.Get("Chatgpt-Account-Id") != "" || gotHeaders.Get("Originator") != "" {
 		t.Fatalf("unexpected Codex headers on SIWC compact request: %v", gotHeaders)

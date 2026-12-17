@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,7 +26,13 @@ func TestCodexImageLinuxAllExecutionPaths(t *testing.T) {
 					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						got = r.Header.Clone()
 						path = r.URL.Path
-						_, _ = io.Copy(io.Discard, r.Body)
+						body, err := io.ReadAll(r.Body)
+						if err != nil || !json.Valid(body) {
+							t.Errorf("invalid upstream JSON body, read error: %v", err)
+						}
+						if encoding := r.Header.Get("Content-Encoding"); encoding != "" {
+							t.Errorf("Content-Encoding = %q for a plain JSON image request", encoding)
+						}
 						if !direct {
 							w.Header().Set("Content-Type", "text/event-stream")
 							fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"image_generation_call\",\"result\":\"AA==\"}]}}\n\n")
@@ -43,6 +50,7 @@ func TestCodexImageLinuxAllExecutionPaths(t *testing.T) {
 						cfg.Codex.HTTPTLSProfile = "linux"
 					}
 					auth := &cliproxyauth.Auth{ID: "image-wire", Provider: "codex", Attributes: map[string]string{"base_url": server.URL}, Metadata: map[string]any{"access_token": "synthetic", "account_id": "synthetic"}}
+					auth.Attributes["header:Content-Encoding"] = "gzip"
 					model := "image-compat-fallback"
 					if direct {
 						model = "gpt-image-2"
