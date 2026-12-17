@@ -11,11 +11,10 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	"golang.org/x/mod/semver"
 )
 
-// NewCodexHTTPClient preserves the native CLI's absent Accept-Encoding header.
-// Gzip decoding remains available when the server actually returns gzip, without
-// coupling this behavior to zstd compression of the outgoing request body.
+// NewCodexHTTPClient negotiates response compression for the outgoing CLI version.
 func NewCodexHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, timeout time.Duration) *http.Client {
 	client := newUtlsHTTPClient(ctx, cfg, auth, timeout, true, true)
 	client.Transport = &codexResponseTransport{next: client.Transport, cookies: NewCodexCookieStore(ctx, cfg, auth)}
@@ -62,18 +61,43 @@ type codexResponseTransport struct {
 	cookies *CodexCookieStore
 }
 
+func codexNegotiatesResponseCompression(headers http.Header) bool {
+	for name := range headers {
+		if strings.EqualFold(name, "Accept-Encoding") {
+			return false
+		}
+	}
+	version := getHeaderValueCaseInsensitive(headers, "Version")
+	if version == "" {
+		product, _, _ := strings.Cut(getHeaderValueCaseInsensitive(headers, "User-Agent"), " ")
+		name, value, ok := strings.Cut(product, "/")
+		if !ok || !strings.HasPrefix(name, "codex") {
+			return false
+		}
+		version = value
+	}
+	// rust-v0.171.0-alpha.4 first enabled reqwest's zstd and gzip features.
+	version = "v" + strings.TrimPrefix(version, "v")
+	return semver.Compare(version, "v0.171.0-alpha.4") >= 0
+}
+
 func (t *codexResponseTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	if t.cookies != nil {
+	negotiate := codexNegotiatesResponseCompression(request.Header)
+	if negotiate || t.cookies != nil {
 		request = request.Clone(request.Context())
+		if negotiate {
+			request.Header.Set("Accept-Encoding", "zstd,gzip")
+		}
 		t.cookies.AddHeader(request.URL.String(), request.Header)
 	}
 	response, err := t.next.RoundTrip(request)
 	t.cookies.StoreResponse(request.URL.String(), response)
-	if err != nil || response == nil || response.Body == nil || request.Method == http.MethodHead {
+	if err != nil || response == nil || response.Body == nil || response.Body == http.NoBody || request.Method == http.MethodHead {
 		return response, err
 	}
-	if strings.EqualFold(strings.TrimSpace(response.Header.Get("Content-Encoding")), "gzip") {
-		response.Body = &codexGzipBody{source: response.Body}
+	encoding := strings.ToLower(strings.TrimSpace(strings.Join(response.Header.Values("Content-Encoding"), ",")))
+	if encoding == "gzip" || encoding == "zstd" {
+		response.Body = &codexCompressedBody{source: response.Body, encoding: encoding}
 		response.Header.Del("Content-Encoding")
 		response.Header.Del("Content-Length")
 		response.ContentLength = -1
@@ -90,23 +114,43 @@ func (t *codexResponseTransport) CloseIdleConnections() {
 
 // Initialize lazily so response headers can be processed before stream data
 // arrives. Closing an unread body still closes the upstream connection.
-type codexGzipBody struct {
-	source io.ReadCloser
-	reader *gzip.Reader
-	once   sync.Once
-	err    error
+type codexCompressedBody struct {
+	source   io.ReadCloser
+	encoding string
+	mu       sync.Mutex
+	reader   io.ReadCloser
+	err      error
 }
 
-func (b *codexGzipBody) Read(p []byte) (int, error) {
-	b.once.Do(func() { b.reader, b.err = gzip.NewReader(b.source) })
+func (b *codexCompressedBody) Read(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.reader == nil && b.err == nil {
+		if b.encoding == "gzip" {
+			b.reader, b.err = gzip.NewReader(b.source)
+		} else {
+			decoder, err := newResponseZstdReader(b.source)
+			b.err = err
+			if err == nil {
+				b.reader = decoder.IOReadCloser()
+			}
+		}
+	}
 	if b.err != nil {
 		return 0, b.err
 	}
 	return b.reader.Read(p)
 }
 
-func (b *codexGzipBody) Close() error {
-	// gzip.Reader.Close does not release the underlying body. Closing that body
-	// is sufficient and can safely interrupt an in-flight Read.
-	return b.source.Close()
+func (b *codexCompressedBody) Close() error {
+	// Interrupt a network Read before waiting for exclusive access to its decoder.
+	err := b.source.Close()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.reader != nil && b.err == nil {
+		_ = b.reader.Close()
+	}
+	b.reader = nil
+	b.err = http.ErrBodyReadAfterClose
+	return err
 }
