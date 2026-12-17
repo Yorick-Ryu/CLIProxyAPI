@@ -172,11 +172,21 @@ func TestCodexEncodedBodyErrorsCloseAndCustomTransport(t *testing.T) {
 }
 
 func TestCodexStreamedZstdCanCloseBeforeFrameEnds(t *testing.T) {
+	for _, encoding := range []string{"zstd", ""} {
+		t.Run("encoding="+encoding, func(t *testing.T) {
+			testCodexStreamedZstdClose(t, encoding)
+		})
+	}
+}
+
+func testCodexStreamedZstdClose(t *testing.T, encoding string) {
 	const first = "data: first\n\n"
 	releaseHeaders := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Content-Encoding", "zstd")
+		if encoding != "" {
+			w.Header().Set("Content-Encoding", encoding)
+		}
 		w.(http.Flusher).Flush()
 		select {
 		case <-releaseHeaders:
@@ -229,6 +239,33 @@ func TestCodexStreamedZstdCanCloseBeforeFrameEnds(t *testing.T) {
 	}
 }
 
+func TestCodexSkipsSniffingNonOriginalBodies(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		status       int
+		uncompressed bool
+	}{
+		{"already decoded", http.StatusOK, true},
+		{"byte range", http.StatusPartialContent, false},
+		{"upgrade", http.StatusSwitchingProtocols, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := io.NopCloser(bytes.NewReader(codexTestResponseBytes(t, "gzip", "payload")))
+			transport := &codexResponseTransport{next: utlsClientRoundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: tc.status, Uncompressed: tc.uncompressed, Body: body}, nil
+			})}
+			resp, err := transport.RoundTrip(httptest.NewRequest(http.MethodGet, "http://example.test/responses", nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.Body != body || resp.Uncompressed != tc.uncompressed {
+				t.Fatal("unexpected second decoding or body replacement")
+			}
+		})
+	}
+}
+
 func TestCodexResponseLeavesBodylessAndUnsupportedEncodingsAlone(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -238,6 +275,7 @@ func TestCodexResponseLeavesBodylessAndUnsupportedEncodingsAlone(t *testing.T) {
 	}{
 		{"HEAD", http.MethodHead, []string{"gzip"}, http.NoBody},
 		{"empty", http.MethodPost, []string{"zstd"}, http.NoBody},
+		{"identity", http.MethodGet, []string{"identity"}, io.NopCloser(strings.NewReader("wire"))},
 		{"unhandled", http.MethodGet, []string{"unknown"}, io.NopCloser(strings.NewReader("wire"))},
 		{"partly supported", http.MethodGet, []string{"unknown", "gzip"}, io.NopCloser(strings.NewReader("wire"))},
 	} {

@@ -102,12 +102,17 @@ func (t *codexResponseTransport) RoundTrip(request *http.Request) (*http.Respons
 		return response, err
 	}
 	encoding := strings.Join(response.Header.Values("Content-Encoding"), ",")
-	if codexCanDecodeResponse(encoding) {
+	// Only sniff complete representations that the underlying transport hasn't decoded.
+	sniff := encoding == "" && !response.Uncompressed &&
+		response.StatusCode != http.StatusPartialContent && response.StatusCode != http.StatusSwitchingProtocols
+	if sniff || codexCanDecodeResponse(encoding) {
 		response.Body = &codexCompressedBody{source: response.Body, encoding: encoding}
+		// Headers can be copied before the first Read detects gzip or zstd.
+		// The wire length is unsafe to forward even when compression is undeclared.
 		response.Header.Del("Content-Encoding")
 		response.Header.Del("Content-Length")
 		response.ContentLength = -1
-		response.Uncompressed = true
+		response.Uncompressed = !sniff
 	}
 	return response, nil
 }
