@@ -16,7 +16,7 @@ import (
 
 func TestCodexHTTPCompressionNegotiationAndDecode(t *testing.T) {
 	for _, protocol := range []string{"h2", "http/1.1", ""} {
-		for _, encoding := range []string{"", "gzip", "zstd"} {
+		for _, encoding := range []string{"", "gzip", "zstd", "br", "deflate", "gzip, br"} {
 			t.Run(protocol+"/response="+encoding, func(t *testing.T) {
 				payload := "data: {\"type\":\"response.completed\"}\n\n"
 				wire := codexTestResponseBytes(t, encoding, payload)
@@ -30,7 +30,7 @@ func TestCodexHTTPCompressionNegotiationAndDecode(t *testing.T) {
 					}
 					_, _ = w.Write(wire)
 				}))
-				transport := &codexResponseTransport{next: utlsClientRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				transport := &codexResponseTransport{negotiateEncoding: true, next: utlsClientRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					return roundTripUtlsConnection(req, tlsConn, true)
 				})}
 				req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, serverURL, strings.NewReader("{}"))
@@ -125,27 +125,13 @@ func TestCodexHTTPDefaultAndExplicitGzip(t *testing.T) {
 
 func codexTestResponseBytes(t *testing.T, encoding, payload string) []byte {
 	t.Helper()
-	var wire bytes.Buffer
-	var writer io.WriteCloser
-	switch encoding {
-	case "gzip":
-		writer = gzip.NewWriter(&wire)
-	case "zstd":
-		var err error
-		writer, err = zstd.NewWriter(&wire, zstd.WithEncoderConcurrency(1))
-		if err != nil {
-			t.Fatal(err)
+	wire := []byte(payload)
+	if encoding != "" {
+		for part := range strings.SplitSeq(encoding, ",") {
+			wire = encodeResponseDecodeTestBody(t, strings.TrimSpace(part), wire)
 		}
-	default:
-		return []byte(payload)
 	}
-	if _, err := io.WriteString(writer, payload); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return wire.Bytes()
+	return wire
 }
 
 func TestCodexEncodedBodyErrorsCloseAndCustomTransport(t *testing.T) {
@@ -252,8 +238,8 @@ func TestCodexResponseLeavesBodylessAndUnsupportedEncodingsAlone(t *testing.T) {
 	}{
 		{"HEAD", http.MethodHead, []string{"gzip"}, http.NoBody},
 		{"empty", http.MethodPost, []string{"zstd"}, http.NoBody},
-		{"unhandled", http.MethodGet, []string{"br"}, io.NopCloser(strings.NewReader("wire"))},
-		{"stacked", http.MethodGet, []string{"zstd", "gzip"}, io.NopCloser(strings.NewReader("wire"))},
+		{"unhandled", http.MethodGet, []string{"unknown"}, io.NopCloser(strings.NewReader("wire"))},
+		{"partly supported", http.MethodGet, []string{"unknown", "gzip"}, io.NopCloser(strings.NewReader("wire"))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			transport := &codexResponseTransport{next: utlsClientRoundTripFunc(func(*http.Request) (*http.Response, error) {

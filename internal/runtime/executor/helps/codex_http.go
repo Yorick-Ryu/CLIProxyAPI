@@ -1,7 +1,6 @@
 package helps
 
 import (
-	"compress/gzip"
 	"context"
 	"io"
 	"net/http"
@@ -17,17 +16,23 @@ import (
 // NewCodexHTTPClient negotiates response compression for the outgoing CLI version.
 func NewCodexHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, timeout time.Duration) *http.Client {
 	client := newUtlsHTTPClient(ctx, cfg, auth, timeout, true, true)
-	client.Transport = &codexResponseTransport{next: client.Transport, cookies: NewCodexCookieStore(ctx, cfg, auth)}
+	client.Transport = &codexResponseTransport{next: client.Transport, negotiateEncoding: true, cookies: NewCodexCookieStore(ctx, cfg, auth)}
 	return client
 }
 
-// NewCodexImageHTTPClient opts native OAuth image paths into the existing Linux
-// policy. Other profiles and credential types retain their previous transport.
+// NewCodexImageHTTPClient decodes image responses while preserving the selected
+// transport's request headers and proxy settings.
 func NewCodexImageHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, nativeOAuth bool) *http.Client {
 	if nativeOAuth && cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.Codex.HTTPTLSProfile), "linux") {
 		return NewCodexHTTPClient(ctx, cfg, auth, 0)
 	}
-	return NewProxyAwareHTTPClient(ctx, cfg, auth, 0)
+	client := NewProxyAwareHTTPClient(ctx, cfg, auth, 0)
+	next := client.Transport
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	client.Transport = &codexResponseTransport{next: next}
+	return client
 }
 
 var codexDefaultHTTPTransport = sync.OnceValue(func() *http.Transport {
@@ -57,8 +62,9 @@ func withoutAutomaticCompression(transport http.RoundTripper) http.RoundTripper 
 }
 
 type codexResponseTransport struct {
-	next    http.RoundTripper
-	cookies *CodexCookieStore
+	next              http.RoundTripper
+	negotiateEncoding bool
+	cookies           *CodexCookieStore
 }
 
 func codexNegotiatesResponseCompression(headers http.Header) bool {
@@ -82,7 +88,7 @@ func codexNegotiatesResponseCompression(headers http.Header) bool {
 }
 
 func (t *codexResponseTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	negotiate := codexNegotiatesResponseCompression(request.Header)
+	negotiate := t.negotiateEncoding && codexNegotiatesResponseCompression(request.Header)
 	if negotiate || t.cookies != nil {
 		request = request.Clone(request.Context())
 		if negotiate {
@@ -95,8 +101,8 @@ func (t *codexResponseTransport) RoundTrip(request *http.Request) (*http.Respons
 	if err != nil || response == nil || response.Body == nil || response.Body == http.NoBody || request.Method == http.MethodHead {
 		return response, err
 	}
-	encoding := strings.ToLower(strings.TrimSpace(strings.Join(response.Header.Values("Content-Encoding"), ",")))
-	if encoding == "gzip" || encoding == "zstd" {
+	encoding := strings.Join(response.Header.Values("Content-Encoding"), ",")
+	if codexCanDecodeResponse(encoding) {
 		response.Body = &codexCompressedBody{source: response.Body, encoding: encoding}
 		response.Header.Del("Content-Encoding")
 		response.Header.Del("Content-Length")
@@ -104,6 +110,20 @@ func (t *codexResponseTransport) RoundTrip(request *http.Request) (*http.Respons
 		response.Uncompressed = true
 	}
 	return response, nil
+}
+
+func codexCanDecodeResponse(encoding string) bool {
+	var compressed bool
+	for part := range strings.SplitSeq(encoding, ",") {
+		switch strings.ToLower(strings.TrimSpace(part)) {
+		case "", "identity":
+		case "gzip", "zstd", "br", "deflate":
+			compressed = true
+		default:
+			return false
+		}
+	}
+	return compressed
 }
 
 func (t *codexResponseTransport) CloseIdleConnections() {
@@ -126,15 +146,8 @@ func (b *codexCompressedBody) Read(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.reader == nil && b.err == nil {
-		if b.encoding == "gzip" {
-			b.reader, b.err = gzip.NewReader(b.source)
-		} else {
-			decoder, err := newResponseZstdReader(b.source)
-			b.err = err
-			if err == nil {
-				b.reader = decoder.IOReadCloser()
-			}
-		}
+		// Close owns the network body so it can interrupt an in-flight Read.
+		b.reader, b.err = decodeResponseBody(io.NopCloser(b.source), b.encoding)
 	}
 	if b.err != nil {
 		return 0, b.err

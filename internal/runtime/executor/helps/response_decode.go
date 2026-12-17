@@ -48,7 +48,10 @@ func (p *peekableBody) Close() error {
 // DecodeResponseBody decodes declared encodings in reverse order, or sniffs gzip/zstd without a header.
 // Closing the returned body also closes all decoders and the original body, including on setup errors.
 func DecodeResponseBody(body io.ReadCloser, header http.Header) (io.ReadCloser, error) {
-	contentEncoding := strings.Join(header.Values("Content-Encoding"), ",")
+	return decodeResponseBody(body, strings.Join(header.Values("Content-Encoding"), ","))
+}
+
+func decodeResponseBody(body io.ReadCloser, contentEncoding string) (io.ReadCloser, error) {
 	if body == nil {
 		return nil, fmt.Errorf("response body is nil")
 	}

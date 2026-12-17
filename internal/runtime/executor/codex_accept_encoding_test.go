@@ -1,12 +1,16 @@
 package executor
 
 import (
+	"bytes"
+	"compress/zlib"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/andybalholm/brotli"
 	"github.com/klauspost/compress/zstd"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 )
@@ -18,20 +22,37 @@ func TestCodexResponsesAcceptEncodingOnWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer encoder.Close()
-	responses := map[string][]byte{"": sse, "gzip": gzipBytes(t, sse), "zstd": encoder.EncodeAll(sse, nil)}
+	var brotliBody, deflateBody bytes.Buffer
+	for _, w := range []io.WriteCloser{brotli.NewWriter(&brotliBody), zlib.NewWriter(&deflateBody)} {
+		if _, err := w.Write(sse); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	responses := map[string][]byte{
+		"": sse, "gzip": gzipBytes(t, sse), "zstd": encoder.EncodeAll(sse, nil),
+		"br": brotliBody.Bytes(), "deflate": deflateBody.Bytes(),
+	}
 
 	for _, tc := range []struct {
 		name             string
 		clientVersion    string
 		accountVersion   string
+		accountAccept    string
 		wantAccept       []string
 		responseEncoding string
 		stream           bool
 	}{
-		{"oauth-upgraded-account", "0.170.0", "0.171.0", []string{"zstd,gzip"}, "zstd", true},
-		{"oauth-legacy-account", "0.171.0", "0.170.0", nil, "", false},
-		{"api-key-upgraded-client", "0.171.0", "", []string{"zstd,gzip"}, "gzip", false},
-		{"api-key-legacy-client", "0.170.0", "", nil, "", true},
+		{"oauth-upgraded-account", "0.170.0", "0.171.0", "", []string{"zstd,gzip"}, "zstd", true},
+		{"oauth-legacy-account", "0.171.0", "0.170.0", "", nil, "", false},
+		{"api-key-upgraded-client", "0.171.0", "", "", []string{"zstd,gzip"}, "gzip", false},
+		{"api-key-legacy-client", "0.170.0", "", "", nil, "", true},
+		{"explicit-br", "0.178.0", "0.178.0", "br", []string{"br"}, "br", false},
+		{"explicit-br-stream", "0.178.0", "0.178.0", "br", []string{"br"}, "br", true},
+		{"explicit-deflate", "0.178.0", "0.178.0", "deflate", []string{"deflate"}, "deflate", false},
+		{"explicit-deflate-stream", "0.178.0", "0.178.0", "deflate", []string{"deflate"}, "deflate", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -54,6 +75,9 @@ func TestCodexResponsesAcceptEncodingOnWire(t *testing.T) {
 			if tc.accountVersion != "" {
 				auth = codexOAuthTestAuth(server.URL)
 				auth.Attributes["header:Version"] = tc.accountVersion
+			}
+			if tc.accountAccept != "" {
+				auth.Attributes["header:Accept-Encoding"] = tc.accountAccept
 			}
 			req, opts := codexTestRequest()
 			opts.Stream = tc.stream

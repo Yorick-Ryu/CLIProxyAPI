@@ -200,3 +200,79 @@ func TestCodexRequestBodyCompressionReplay(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexDirectImageDecodesCompressedResponse(t *testing.T) {
+	encoder, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer encoder.Close()
+
+	for _, coding := range []struct{ name, override, wire string }{
+		{"automatic_gzip", "", "gzip"},
+		{"explicit_gzip", "gzip", "gzip"},
+		{"explicit_zstd", "zstd", "zstd"},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream=%t", coding.name, stream), func(t *testing.T) {
+				contentType := "application/json"
+				body := []byte(`{"data":[{"b64_json":"AA=="}]}`)
+				if stream {
+					contentType = "text/event-stream"
+					body = []byte("event: image_generation.completed\ndata: {\"type\":\"image_generation.completed\",\"b64_json\":\"AA==\"}\n\n")
+				}
+				var compressed []byte
+				if coding.wire == "gzip" {
+					compressed = gzipBytes(t, body)
+				} else {
+					compressed = encoder.EncodeAll(body, nil)
+				}
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if got := r.Header.Get("Accept-Encoding"); got != coding.wire {
+						t.Errorf("Accept-Encoding = %q, want %q", got, coding.wire)
+					}
+					w.Header().Set("Content-Type", contentType)
+					w.Header().Set("Content-Encoding", coding.wire)
+					_, _ = w.Write(compressed)
+				}))
+				defer server.Close()
+
+				auth := newCodexOpenAIImageTestAuth(server.URL)
+				auth.Attributes["header:Version"] = "0.178.0"
+				if coding.override != "" {
+					auth.Attributes["header:Accept-Encoding"] = coding.override
+				}
+				executor := NewCodexExecutor(&config.Config{})
+				req := cliproxyexecutor.Request{Model: "gpt-image-2", Payload: []byte(`{"model":"gpt-image-2","prompt":"an otter"}`)}
+				opts := codexOpenAIImageTestOptions(codexImagesGenerationsPath, stream)
+				var payload []byte
+				var headers http.Header
+				if stream {
+					result, err := executor.ExecuteStream(t.Context(), auth, req, opts)
+					if err != nil {
+						t.Fatal(err)
+					}
+					headers = result.Headers
+					for chunk := range result.Chunks {
+						if chunk.Err != nil {
+							t.Fatal(chunk.Err)
+						}
+						payload = append(payload, chunk.Payload...)
+					}
+				} else {
+					result, err := executor.Execute(t.Context(), auth, req, opts)
+					if err != nil {
+						t.Fatal(err)
+					}
+					payload, headers = result.Payload, result.Headers
+				}
+				if !bytes.Equal(payload, body) {
+					t.Errorf("image response payload = %q, want %q", payload, body)
+				}
+				if headers.Get("Content-Encoding") != "" || headers.Get("Content-Length") != "" {
+					t.Errorf("decoded response headers still describe compressed content: %v", headers)
+				}
+			})
+		}
+	}
+}
