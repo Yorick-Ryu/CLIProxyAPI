@@ -804,6 +804,18 @@ func applyCodexHeadersWithSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC
 
 const codexRoutingHintHeader = "X-Codex-Routing-Hint"
 
+// finalizeResponsesHeaders runs after account headers and the payload rules.
+// Explicit per-model headers retain the last word.
+func (e *CodexExecutor) finalizeResponsesHeaders(ctx context.Context, headers http.Header, auth *cliproxyauth.Auth, model string, original, final []byte, opts cliproxyexecutor.Options, identity *codexRequestIdentity) {
+	if (opts.SourceFormat == sdktranslator.FormatOpenAIResponse || opts.SourceFormat == sdktranslator.FormatCodex) &&
+		!codexUseSIWCForRequest(ctx, auth, opts.Headers) && !isCodexCloakingDisabled(e.cfg, auth) {
+		helps.AlignCodexCLIOriginator(headers, opts.Headers, original, final)
+	}
+	applyCodexRoutingHint(ctx, headers, auth, model, final, opts.Headers)
+	applyModelHeaderOverrides(headers, model)
+	applyCodexRequestIdentityHeaders(headers, identity)
+}
+
 // applyCodexRoutingHint sends the routing hint native Codex attaches to
 // ordinary ChatGPT-backend Responses requests: "model=<slug>" plus
 // ";tier=<service_tier>" when the body requests a tier (openai/codex rust-v0.155.0,

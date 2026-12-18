@@ -191,9 +191,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 		reporter.SetUpstreamModel(upstreamModel)
 	}
 	wsHeaders = applyCodexWebsocketHeaders(ctx, wsHeaders, auth, apiKey, e.cfg, nativeRequest, opts.Headers)
-	applyCodexRoutingHint(ctx, wsHeaders, auth, upstreamModel, upstreamBody, opts.Headers)
-	applyModelHeaderOverrides(wsHeaders, upstreamModel)
-	applyCodexRequestIdentityHeaders(wsHeaders, &identityState)
+	e.finalizeResponsesHeaders(ctx, wsHeaders, auth, upstreamModel, originalPayloadSource, upstreamBody, opts, &identityState)
 	if errValidate := helps.ValidateCodexHostedImageGenerationDoc(doc, wsHeaders, e.cfg, !useSIWC && !codexAuthUsesAPIKey(auth)); errValidate != nil {
 		return resp, errValidate
 	}

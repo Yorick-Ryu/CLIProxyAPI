@@ -141,9 +141,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	}
 	reporter.SetTranslatedReasoningEffort(upstreamBody, to.String())
 	applyCodexHeaders(httpReq, auth, apiKey, true, e.cfg, opts.Headers)
-	applyCodexRoutingHint(ctx, httpReq.Header, auth, upstreamModel, upstreamBody, opts.Headers)
-	applyModelHeaderOverrides(httpReq.Header, upstreamModel)
-	applyCodexRequestIdentityHeaders(httpReq.Header, &identityState)
+	e.finalizeResponsesHeaders(ctx, httpReq.Header, auth, upstreamModel, originalPayloadSource, upstreamBody, opts, &identityState)
 	if errBody := e.setCodexRequestBody(httpReq, auth, upstreamBody, opts.Headers); errBody != nil {
 		return nil, errBody
 	}

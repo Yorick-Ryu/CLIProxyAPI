@@ -270,9 +270,7 @@ func (e *CodexExecutor) executeTurn(ctx context.Context, auth *cliproxyauth.Auth
 	}
 	reporter.SetTranslatedReasoningEffort(upstreamBody, to.String())
 	applyCodexHeaders(httpReq, auth, apiKey, true, e.cfg, opts.Headers)
-	applyCodexRoutingHint(ctx, httpReq.Header, auth, upstreamModel, upstreamBody, opts.Headers)
-	applyModelHeaderOverrides(httpReq.Header, upstreamModel)
-	applyCodexRequestIdentityHeaders(httpReq.Header, &identityState)
+	e.finalizeResponsesHeaders(ctx, httpReq.Header, auth, upstreamModel, originalPayloadSource, upstreamBody, opts, &identityState)
 	if errBody := e.setCodexRequestBody(httpReq, auth, upstreamBody, opts.Headers); errBody != nil {
 		return resp, errBody
 	}
@@ -587,9 +585,7 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 	}
 	reporter.SetTranslatedReasoningEffort(upstreamBody, to.String())
 	applyCodexHeaders(httpReq, auth, apiKey, false, e.cfg, opts.Headers)
-	applyCodexRoutingHint(ctx, httpReq.Header, auth, baseModel, upstreamBody, opts.Headers)
-	applyModelHeaderOverrides(httpReq.Header, baseModel)
-	applyCodexRequestIdentityHeaders(httpReq.Header, &identityState)
+	e.finalizeResponsesHeaders(ctx, httpReq.Header, auth, baseModel, originalPayloadSource, upstreamBody, opts, &identityState)
 	if errBody := e.setCodexRequestBody(httpReq, auth, upstreamBody, opts.Headers); errBody != nil {
 		return resp, errBody
 	}

@@ -1120,9 +1120,7 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	}
 	upstreamModel := strings.Clone(strings.TrimSpace(ojson.GetBytesNoCopy(upstreamBody, "model").String()))
 	wsHeaders = applyCodexWebsocketHeaders(ctx, wsHeaders, auth, apiKey, e.cfg, preserveNativeOutput, opts.Headers)
-	applyCodexRoutingHint(ctx, wsHeaders, auth, upstreamModel, upstreamBody, opts.Headers)
-	applyModelHeaderOverrides(wsHeaders, upstreamModel)
-	applyCodexRequestIdentityHeaders(wsHeaders, &identityState)
+	e.finalizeResponsesHeaders(ctx, wsHeaders, auth, upstreamModel, originalPayloadSource, upstreamBody, opts, &identityState)
 	if errValidate := helps.ValidateCodexHostedImageGenerationDoc(doc, wsHeaders, e.cfg, !useSIWC && !codexAuthUsesAPIKey(auth)); errValidate != nil {
 		return nil, errValidate
 	}
