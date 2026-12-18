@@ -73,6 +73,7 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 	cfg.SaveCooldownStatus = false
 	cfg.TransientErrorCooldownSeconds = 0
 	cfg.TransientErrorMaxCooldownSeconds = 0
+	cfg.CooldownStatusCode = 0
 	cfg.DisableImageGeneration = DisableImageGenerationOff
 	cfg.WebsocketAuth = true
 	cfg.Pprof.Enable = false

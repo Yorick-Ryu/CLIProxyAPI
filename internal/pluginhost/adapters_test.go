@@ -1413,6 +1413,10 @@ func TestNormalizeRequestPluginCannotMutateOriginalOnFailure(t *testing.T) {
 	if string(body) != "original" || string(got) != "original" {
 		t.Fatal("failed plugin mutated the original or fallback request")
 	}
+	got[0] = 'Y'
+	if string(body) != "original" {
+		t.Fatal("active normalizer fallback must not alias the input buffer")
+	}
 }
 
 func TestTranslateRequestStopsAtFirstSuccessfulCandidate(t *testing.T) {
@@ -3769,6 +3773,21 @@ func TestAccessAdapterAuthenticateFailures(t *testing.T) {
 				return pluginapi.FrontendAuthResponse{Authenticated: false}, nil
 			},
 			wantCode:   sdkaccess.AuthErrorCodeNotHandled,
+			wantCalled: true,
+		},
+		{
+			name:     "denied with status and message",
+			pluginID: "auth-plugin",
+			method:   http.MethodPost,
+			url:      "http://example.test/v1/responses",
+			authenticate: func(t *testing.T, req pluginapi.FrontendAuthRequest) (pluginapi.FrontendAuthResponse, error) {
+				return pluginapi.FrontendAuthResponse{
+					Authenticated:  false,
+					DenyStatusCode: http.StatusTooManyRequests,
+					DenyMessage:    "quota exhausted",
+				}, nil
+			},
+			wantCode:   sdkaccess.AuthErrorCodeDenied,
 			wantCalled: true,
 		},
 		{

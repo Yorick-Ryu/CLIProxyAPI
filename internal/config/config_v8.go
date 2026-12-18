@@ -124,6 +124,7 @@ func buildV8Paths() []configPath {
 		{"transient-error-cooldown-seconds", "routing.cooldown.transient-error-cooldown-seconds"},
 		{"transient-error-respect-retry-after", "routing.cooldown.transient-error-respect-retry-after"},
 		{"transient-error-max-cooldown-seconds", "routing.cooldown.transient-error-max-cooldown-seconds"},
+		{"cooldown-status-code", "routing.cooldown.status-code"},
 		{"proxy-url", "requests.proxy-url"}, {"tls-handshake-timeout-seconds", "requests.tls-handshake-timeout-seconds"}, {"passthrough-headers", "requests.passthrough-headers"},
 		{"nonstream-keepalive-interval", "requests.nonstream-keepalive-interval"}, {"streaming", "requests.streaming"}, {"payload", "requests.payload"},
 		{"response-compression", "server.response-compression"},

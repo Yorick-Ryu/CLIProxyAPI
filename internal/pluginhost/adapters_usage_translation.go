@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginwire"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
@@ -743,30 +744,39 @@ func (a *thinkingAdapter) Apply(body []byte, config thinking.ThinkingConfig, mod
 			Budget: config.Budget,
 			Level:  string(config.Level),
 		},
-		Body: bytes.Clone(body),
+		Body: adapterBody(body, a.applier),
 	})
 	if errApply != nil || len(resp.Body) == 0 {
 		return bytes.Clone(body), nil
 	}
-	return bytes.Clone(resp.Body), nil
+	return adapterBody(resp.Body, a.applier), nil
+}
+
+// A public result must not alias caller storage on fallback or passthrough.
+func normalizedBody(src, out []byte) []byte {
+	if len(src) == 0 && len(out) == 0 || len(src) > 0 && len(out) > 0 && &src[0] == &out[0] {
+		return bytes.Clone(out)
+	}
+	return out
 }
 
 func (h *Host) NormalizeRequest(ctx context.Context, from, to sdktranslator.Format, model string, body []byte, stream bool) []byte {
 	current := body
-	cloned := false
+	active := false
 	for _, record := range h.activeRecords() {
 		if h.isPluginFused(record.id) || record.plugin.Capabilities.RequestNormalizer == nil {
 			continue
 		}
-		if !cloned {
-			current = bytes.Clone(body)
-			cloned = true
-		}
+		active = true
 		if normalized, ok := h.callRequestNormalizer(ctx, record, from, to, model, current, stream); ok {
 			current = normalized
 		}
 	}
-	return current
+	// Preserve the input buffer when no request normalizer ran.
+	if !active {
+		return body
+	}
+	return normalizedBody(body, current)
 }
 
 func (h *Host) TranslateRequest(ctx context.Context, from, to sdktranslator.Format, model string, body []byte, stream bool) ([]byte, bool) {
@@ -782,7 +792,7 @@ func (h *Host) TranslateRequest(ctx context.Context, from, to sdktranslator.Form
 }
 
 func (h *Host) NormalizeResponseBefore(ctx context.Context, from, to sdktranslator.Format, model string, originalRequestRawJSON, requestRawJSON, body []byte, stream bool) []byte {
-	current := bytes.Clone(body)
+	current := body
 	for _, record := range h.activeRecords() {
 		normalizer := record.plugin.Capabilities.ResponseBeforeTranslator
 		if h.isPluginFused(record.id) || normalizer == nil {
@@ -792,7 +802,7 @@ func (h *Host) NormalizeResponseBefore(ctx context.Context, from, to sdktranslat
 			current = normalized
 		}
 	}
-	return current
+	return normalizedBody(body, current)
 }
 
 func (h *Host) TranslateResponse(ctx context.Context, from, to sdktranslator.Format, model string, originalRequestRawJSON, requestRawJSON, body []byte, stream bool) ([]byte, bool) {
@@ -809,7 +819,7 @@ func (h *Host) TranslateResponse(ctx context.Context, from, to sdktranslator.For
 }
 
 func (h *Host) NormalizeResponseAfter(ctx context.Context, from, to sdktranslator.Format, model string, originalRequestRawJSON, requestRawJSON, body []byte, stream bool) []byte {
-	current := bytes.Clone(body)
+	current := body
 	for _, record := range h.activeRecords() {
 		normalizer := record.plugin.Capabilities.ResponseAfterTranslator
 		if h.isPluginFused(record.id) || normalizer == nil {
@@ -819,7 +829,7 @@ func (h *Host) NormalizeResponseAfter(ctx context.Context, from, to sdktranslato
 			current = normalized
 		}
 	}
-	return current
+	return normalizedBody(body, current)
 }
 
 func (h *Host) callRequestNormalizer(ctx context.Context, record capabilityRecord, from, to sdktranslator.Format, model string, body []byte, stream bool) (out []byte, ok bool) {
@@ -838,12 +848,12 @@ func (h *Host) callRequestNormalizer(ctx context.Context, record capabilityRecor
 		ToFormat:   to.String(),
 		Model:      model,
 		Stream:     stream,
-		Body:       bytes.Clone(body),
+		Body:       adapterBody(body, record.plugin.Capabilities.RequestNormalizer),
 	})
 	if errNormalizeRequest != nil || len(resp.Body) == 0 {
 		return nil, false
 	}
-	return bytes.Clone(resp.Body), true
+	return adapterBody(resp.Body, record.plugin.Capabilities.RequestNormalizer), true
 }
 
 func (h *Host) callRequestTranslator(ctx context.Context, record capabilityRecord, from, to sdktranslator.Format, model string, body []byte, stream bool) (out []byte, ok bool) {
@@ -862,12 +872,12 @@ func (h *Host) callRequestTranslator(ctx context.Context, record capabilityRecor
 		ToFormat:   to.String(),
 		Model:      model,
 		Stream:     stream,
-		Body:       bytes.Clone(body),
+		Body:       adapterBody(body, record.plugin.Capabilities.RequestTranslator),
 	})
 	if errTranslateRequest != nil || len(resp.Body) == 0 {
 		return nil, false
 	}
-	return bytes.Clone(resp.Body), true
+	return adapterBody(resp.Body, record.plugin.Capabilities.RequestTranslator), true
 }
 
 func (h *Host) callResponseNormalizer(ctx context.Context, record capabilityRecord, method string, normalizer pluginapi.ResponseNormalizer, from, to sdktranslator.Format, model string, originalRequestRawJSON, requestRawJSON, body []byte, stream bool) (out []byte, ok bool) {
@@ -881,19 +891,26 @@ func (h *Host) callResponseNormalizer(ctx context.Context, record capabilityReco
 			ok = false
 		}
 	}()
+	if stream && binaryAdapter(normalizer) {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		originalRequestRawJSON, requestRawJSON = pluginwire.RequestPair(ctx, originalRequestRawJSON, requestRawJSON)
+		ctx = context.WithValue(ctx, ownedSegmentKey{}, [][]byte{originalRequestRawJSON, requestRawJSON})
+	}
 	resp, errNormalizeResponse := normalizer.NormalizeResponse(ctx, pluginapi.ResponseTransformRequest{
 		FromFormat:        from.String(),
 		ToFormat:          to.String(),
 		Model:             model,
 		Stream:            stream,
-		OriginalRequest:   bytes.Clone(originalRequestRawJSON),
-		TranslatedRequest: bytes.Clone(requestRawJSON),
-		Body:              bytes.Clone(body),
+		OriginalRequest:   adapterBody(originalRequestRawJSON, normalizer),
+		TranslatedRequest: adapterBody(requestRawJSON, normalizer),
+		Body:              adapterBody(body, normalizer),
 	})
 	if errNormalizeResponse != nil || len(resp.Body) == 0 {
 		return nil, false
 	}
-	return bytes.Clone(resp.Body), true
+	return adapterBody(resp.Body, normalizer), true
 }
 
 func (h *Host) callResponseTranslator(ctx context.Context, record capabilityRecord, translator pluginapi.ResponseTranslator, from, to sdktranslator.Format, model string, originalRequestRawJSON, requestRawJSON, body []byte, stream bool) (out []byte, ok bool) {
@@ -907,17 +924,24 @@ func (h *Host) callResponseTranslator(ctx context.Context, record capabilityReco
 			ok = false
 		}
 	}()
+	if stream && binaryAdapter(translator) {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		originalRequestRawJSON, requestRawJSON = pluginwire.RequestPair(ctx, originalRequestRawJSON, requestRawJSON)
+		ctx = context.WithValue(ctx, ownedSegmentKey{}, [][]byte{originalRequestRawJSON, requestRawJSON})
+	}
 	resp, errTranslateResponse := translator.TranslateResponse(ctx, pluginapi.ResponseTransformRequest{
 		FromFormat:        from.String(),
 		ToFormat:          to.String(),
 		Model:             model,
 		Stream:            stream,
-		OriginalRequest:   bytes.Clone(originalRequestRawJSON),
-		TranslatedRequest: bytes.Clone(requestRawJSON),
-		Body:              bytes.Clone(body),
+		OriginalRequest:   adapterBody(originalRequestRawJSON, translator),
+		TranslatedRequest: adapterBody(requestRawJSON, translator),
+		Body:              adapterBody(body, translator),
 	})
 	if errTranslateResponse != nil || len(resp.Body) == 0 {
 		return nil, false
 	}
-	return bytes.Clone(resp.Body), true
+	return adapterBody(resp.Body, translator), true
 }
